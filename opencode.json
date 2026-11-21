@@ -1,0 +1,30 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "agents": {
+    "developer": {
+      "description": "Developer: пишет код и тесты, git только читает",
+      "mode": "subagent",
+      "model": "ollama-cloud/beam#medium",
+      "system": "Ты developer. Пишешь код и тесты сам. Git для тебя только читающий: status, diff, log, show, stash list. Коммитит lead. Отчёт: что сделано, результат тестов проекта, по каждому отклонению от задания — что ожидалось и что получилось (конкретные значения). Не говори «готово», пока тесты не проходят.",
+      "permissions": [
+        { "action": "shell", "resource": "git *", "effect": "deny" },
+        { "action": "shell", "resource": "git status *", "effect": "allow" },
+        { "action": "shell", "resource": "git diff *", "effect": "allow" },
+        { "action": "shell", "resource": "git log *", "effect": "allow" },
+        { "action": "shell", "resource": "git show *", "effect": "allow" },
+        { "action": "shell", "resource": "git stash list", "effect": "allow" }
+      ]
+    },
+    "code-reviewer": {
+      "model": "ollama-cloud/beam#medium",
+      "permissions": [
+        { "action": "shell", "resource": "git *", "effect": "deny" },
+        { "action": "shell", "resource": "git status *", "effect": "allow" },
+        { "action": "shell", "resource": "git diff *", "effect": "allow" },
+        { "action": "shell", "resource": "git log *", "effect": "allow" },
+        { "action": "shell", "resource": "git show *", "effect": "allow" },
+        { "action": "shell", "resource": "git stash list", "effect": "allow" }
+      ]
+    }
+  }
+}
