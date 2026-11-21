@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Whiteboard" />
+    <meta name="theme-color" content="#e9ecf1" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/icon-180.png" />
+    <link rel="icon" href="/icon-192.png" />
+    <title>Whiteboard — прототип canvas</title>
+  </head>
+  <body>
+    <!-- Work area: the only element that receives pen/touch input. No input fields anywhere (Scribble). -->
+    <div id="work">
+      <canvas id="main"></canvas>
+      <canvas id="active"></canvas>
+    </div>
+
+    <nav id="crumbs" class="hidden"></nav>
+    <button id="exit" class="hidden">Выйти из фокуса</button>
+    <div id="penbar" class="hidden"></div>
+    <div id="hint">Двойной тап пальцем по блоку — фокус. Один палец — сдвиг, два — масштаб.</div>
+
+    <button id="diag-toggle" title="Диагностика">⚙</button>
+    <div id="diag" class="hidden">
+      <pre id="diag-text"></pre>
+      <div class="row">
+        <button id="check-save">Проверить сохранение</button>
+        <button id="clear-data">Очистить данные</button>
+      </div>
+      <pre id="check-result"></pre>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
