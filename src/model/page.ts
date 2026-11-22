@@ -17,6 +17,8 @@ export const ANNOTATIONS_KEY = 'annotations';
 
 /** Region (version 1.0 reserve, Р-6.12): always empty in MVP. */
 export type Region = never;
+/** Link record (step 5, Р-6.4): reserved, always empty in schema 1. */
+export type LinkRecord = never;
 
 export interface PageManifest {
   schemaVersion: number;
@@ -27,6 +29,8 @@ export interface PageManifest {
   blockSize: number;
   annotationsRef: string;
   objects: ObjectRecord[];
+  /** Reserved for links (step 5); always empty. Absent in manifests written before step 2. */
+  links: LinkRecord[];
   regions: Region[];
 }
 
@@ -85,10 +89,14 @@ export function parseManifest(json: string): PageManifest {
   if (typeof v !== 'object' || v === null) fail('not an object');
   const o = v as Record<string, unknown>;
   const schemaVersion = num(o.schemaVersion, 'schemaVersion');
+  if (!Number.isInteger(schemaVersion) || schemaVersion < 1) fail(`schemaVersion must be an integer ≥ 1, got ${schemaVersion}`);
   if (schemaVersion > SCHEMA_VERSION) fail(`schemaVersion ${schemaVersion} is newer than supported ${SCHEMA_VERSION}`);
   if (!Array.isArray(o.objects)) fail('objects must be an array');
   if (!Array.isArray(o.regions)) fail('regions must be an array');
   if (o.regions.length !== 0) fail('regions must be empty in schema 1');
+  // links: added in step 2; older manifests have none.
+  if (o.links !== undefined && !Array.isArray(o.links)) fail('links must be an array');
+  if (Array.isArray(o.links) && o.links.length !== 0) fail('links must be empty in schema 1');
   const objects = o.objects.map(record);
   const ids = new Set<string>();
   for (const r of objects) {
@@ -104,6 +112,7 @@ export function parseManifest(json: string): PageManifest {
     blockSize: num(o.blockSize, 'blockSize'),
     annotationsRef: str(o.annotationsRef, 'annotationsRef'),
     objects,
+    links: [],
     regions: [],
   };
 }
@@ -214,6 +223,7 @@ export class Page {
       blockSize: this.blockSize,
       annotationsRef: ANNOTATIONS_REF,
       objects: this.objects.map((o) => o.record()),
+      links: [],
       regions: [],
     };
   }

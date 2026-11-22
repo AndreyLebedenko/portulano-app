@@ -44,6 +44,7 @@ function storedPage(p: NewPageParams, contents: { rect: Rect; ink: Uint8Array }[
     blockSize: BLOCK_SIZE,
     annotationsRef: ANNOTATIONS_REF,
     objects,
+    links: [],
     regions: [],
   };
   return { manifest, inks };

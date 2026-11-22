@@ -40,6 +40,7 @@ import { CONSUMED, EraseGesture, InkGesture, type PenGesture } from './penTools'
 import { rectDistance } from './previewPlan';
 import { PreviewManager } from './previews';
 import { drawStrokeClipped, rectToScreen } from './render';
+import type { TransferHost } from './pageTransfer';
 import { SelectTool, type SelectHost } from './selectTool';
 import { PageSession, TEST_PAGE_TITLE, openTestPage, openUserPage } from './session';
 import { Toast, Toolbars, initialTools, renderCrumbs } from './toolbars';
@@ -126,6 +127,8 @@ export class App {
   private deviceId = '—';
   private errors: string[] = [];
   private readonly toaster = new Toast($('toast'));
+  /** Extra diagnostics lines (version, offline shell, storage) supplied from outside. */
+  diagExtra: () => string[] = () => [];
 
   constructor() {
     this.mainCtx = this.mainCanvas.getContext('2d', { alpha: false })!;
@@ -212,6 +215,22 @@ export class App {
     this.userSession = r.session;
     this.setSession(r.session);
     if (r.origin === 'migrated') this.toast('Рисунки шага 0 перенесены на страницу');
+  }
+
+  /** For .wbpage export/import (pageTransfer.ts). */
+  transferHost(): TransferHost {
+    return {
+      flushedPage: async () => (await this.session?.flush(), this.page),
+      userPage: () => this.userSession?.page ?? null,
+      flushUser: async () => this.userSession?.flush(),
+      showUserSession: (s, errors) => {
+        this.errors = errors;
+        this.userSession = s;
+        this.setSession(s);
+      },
+      saveError: (e) => this.saveError(e),
+      report: (t) => ($('check-result').textContent = t),
+    };
   }
 
   private saveError(e: unknown): void {
@@ -677,6 +696,7 @@ export class App {
       annotationStrokes: this.lastAnnotationStrokes,
       session: this.session,
       deviceId: this.deviceId,
+      extra: this.diagExtra(),
       errors: this.errors,
     });
   }

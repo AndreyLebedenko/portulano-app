@@ -169,6 +169,20 @@ export async function openUserPage(onError: (e: unknown) => void): Promise<OpenR
 }
 
 /**
+ * Replaces the user's page with `page` (loaded from a .wbpage: its pageId and object
+ * ids are kept). The old page's manifest and blobs are deleted in the same transaction
+ * that writes the new one. Throws if the page cannot be stored (nothing is changed then).
+ */
+export async function replaceUserPage(page: Page, onError: (e: unknown) => void): Promise<PageSession> {
+  const store = await PageStore.open();
+  const oldId = await store.getMeta(MetaKey.userPageId);
+  const testId = await store.getMeta(MetaKey.testPageId);
+  if (page.pageId === testId) throw new Error('у страницы в файле тот же pageId, что у тестовой страницы К-5');
+  await store.savePage(page.toStored(), { [MetaKey.userPageId]: page.pageId }, typeof oldId === 'string' ? oldId : undefined);
+  return new PageSession(page, store, onError);
+}
+
+/**
  * Opens the К-5 test page (a separate page; the user's page is not touched).
  * Generated deterministically on first use, one canvas per frame, then stored.
  */

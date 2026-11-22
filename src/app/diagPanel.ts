@@ -20,6 +20,8 @@ export interface DiagState {
   annotationStrokes: number;
   session: PageSession | null;
   deviceId: string;
+  /** Version, offline shell, storage (shell.ts). */
+  extra?: readonly string[];
   errors: readonly string[];
 }
 
@@ -51,6 +53,7 @@ export function diagText(now: number, s: DiagState): string {
     s.block ? `Штрихов в блоке: ${s.block.strokes.length}, отрисовано в кадре: ${s.focusStrokes}` : 'Не в фокусе',
     `Несохранённые изменения: ${s.session?.hasPending ? 'да' : 'нет'}${s.session && !s.session.persistent ? ' (страница не сохраняется)' : ''}`,
     `Устройство: ${s.deviceId}`,
+    ...(s.extra ?? []),
     ...s.errors,
   );
   return lines.join('\n');

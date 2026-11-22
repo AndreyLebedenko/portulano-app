@@ -11,9 +11,9 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="Whiteboard" />
     <meta name="theme-color" content="#e9ecf1" />
-    <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="apple-touch-icon" href="/icon-180.png" />
-    <link rel="icon" href="/icon-192.png" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="icon-180.png" />
+    <link rel="icon" href="icon-192.png" />
     <title>Whiteboard — прототип</title>
   </head>
   <body>
@@ -43,9 +43,13 @@
       <div class="row">
         <button id="test-page">Открыть тестовую страницу К-5</button>
       </div>
+      <div class="row">
+        <button id="export-page">Выгрузить .wbpage</button>
+        <button id="import-page">Загрузить .wbpage</button>
+      </div>
       <pre id="check-result"></pre>
     </div>
 
-    <script type="module" src="/src/main.ts"></script>
+    <script type="module" src="./src/main.ts"></script>
   </body>
 </html>

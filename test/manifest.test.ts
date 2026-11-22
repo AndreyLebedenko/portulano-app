@@ -38,10 +38,18 @@ describe('manifest (de)serialization (Р-6.5, Р-2.1)', () => {
     expect(parseManifest(json)).toEqual(m);
   });
 
-  it('no link records in the manifest (links are step 5)', () => {
-    expect(Object.keys(samplePage().toManifest()).sort()).toEqual(
-      ['annotationsRef', 'blockSize', 'bounds', 'objects', 'pageId', 'projectId', 'regions', 'schemaVersion', 'title'].sort(),
+  it('links are reserved: always an empty array (links are step 5)', () => {
+    const m = samplePage().toManifest();
+    expect(Object.keys(m).sort()).toEqual(
+      ['annotationsRef', 'blockSize', 'bounds', 'links', 'objects', 'pageId', 'projectId', 'regions', 'schemaVersion', 'title'].sort(),
     );
+    expect(m.links).toEqual([]);
+  });
+
+  it('a manifest written before step 2 (no links) is read with links: []', () => {
+    const m = JSON.parse(serializeManifest(samplePage().toManifest())) as Record<string, unknown>;
+    delete m.links;
+    expect(parseManifest(JSON.stringify(m)).links).toEqual([]);
   });
 
   it('rejects broken manifests', () => {
@@ -53,7 +61,10 @@ describe('manifest (de)serialization (Р-6.5, Р-2.1)', () => {
     };
     expect(bad((m) => (m.regions = [{ id: 'r' }]))).toThrow(/regions/);
     expect(bad((m) => delete m.regions)).toThrow(/regions/);
+    expect(bad((m) => (m.links = [{ id: 'l' }]))).toThrow(/links/);
+    expect(bad((m) => (m.links = 'none'))).toThrow(/links/);
     expect(bad((m) => (m.schemaVersion = 2))).toThrow(/newer/);
+    for (const v of [1.5, 0, -3]) expect(bad((m) => (m.schemaVersion = v))).toThrow(/integer ≥ 1/);
     expect(bad((m) => ((m.objects as Record<string, unknown>[])[0]!.kind = 'shape'))).toThrow(/kind/);
     expect(bad((m) => ((m.objects as Record<string, unknown>[])[0]!.bounds = { x: 0, y: 0, w: -1, h: 1 }))).toThrow(/negative/);
     expect(bad((m) => ((m.objects as Record<string, unknown>[])[1]!.id = (m.objects as Record<string, unknown>[])[0]!.id))).toThrow(/duplicate/);

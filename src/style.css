@@ -45,7 +45,8 @@ body {
 #hint,
 #toast,
 #diag-toggle,
-#diag {
+#diag,
+#install-banner {
   touch-action: manipulation;
 }
 
@@ -230,4 +231,34 @@ button:disabled {
   display: flex;
   gap: 8px;
   margin-bottom: 8px;
+}
+
+/* Install instruction when the app runs in a browser tab (Р-1.2). Top centre, between
+   the crumbs and the minimap; only its own strip takes input. */
+#install-banner {
+  position: fixed;
+  top: calc(env(safe-area-inset-top) + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(560px, calc(100vw - 340px));
+  min-width: 240px;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  background: rgba(255, 248, 225, 0.96);
+  border: 1px solid #e6d59a;
+  border-radius: 10px;
+  padding: 6px 6px 6px 12px;
+  font-size: 13px;
+  line-height: 1.35;
+  color: #4a4330;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+#install-banner button {
+  flex: none;
+  padding: 0 8px;
+  font-size: 18px;
 }
