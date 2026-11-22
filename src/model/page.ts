@@ -157,9 +157,9 @@ export class Page {
     return this.objects.find((o) => o.id === id);
   }
 
-  /** Rectangles that define the page bounds: live objects and annotation strokes. */
-  contentRects(): Rect[] {
-    const rects = this.live.map((o) => o.bounds);
+  /** Rectangles that define the page bounds: live objects (but `except`) and annotation strokes. */
+  contentRects(except?: CanvasObject): Rect[] {
+    const rects = this.live.filter((o) => o !== except).map((o) => o.bounds);
     const a = this.annotations.bounds;
     if (a) rects.push(a);
     return rects;
@@ -195,6 +195,12 @@ export class Page {
   /** Tombstones an object (Р-6.5, Р-8.2): it stays in the manifest with deletedAt. */
   deleteObject(obj: CanvasObject): void {
     obj.markDeleted();
+    this.invalidate();
+  }
+
+  /** Undo of deleteObject. */
+  restoreObject(obj: CanvasObject): void {
+    obj.restore();
     this.invalidate();
   }
 

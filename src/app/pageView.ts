@@ -2,7 +2,7 @@
 // bounds, objects with their LOD (vector / preview / placeholder), annotations and
 // the focus dimming. Preview requests for visible and nearby blocks are issued here.
 
-import type { CanvasObject } from '../model/canvasObject';
+import { CANVAS_BG, FRAME_COLOR, type CanvasObject } from '../model/canvasObject';
 import type { Page } from '../model/page';
 import type { RenderLod } from '../model/pageObject';
 import { PAGE_SCALE, fitRect, toScreen, toWorld, visibleWorld, type Camera, type Rect } from '../view/camera';
@@ -10,6 +10,7 @@ import { unionRects } from '../model/growth';
 import { chooseLod, maxDensity, rectDistance } from './previewPlan';
 import type { PreviewManager } from './previews';
 import { rectToScreen } from './render';
+import type { DragOverride } from './selectTool';
 
 /** Blocks within this many viewport sizes around the viewport get previews ahead of time. */
 const PREFETCH_MARGIN = 0.5;
@@ -26,6 +27,8 @@ export interface PageFrame {
   /** Block in focus: the rest of the page is dimmed. */
   focus: CanvasObject | null;
   previews: PreviewManager;
+  /** Block being moved/resized with the "Выбор" tool (the model changes at pen up). */
+  drag?: DragOverride | null;
 }
 
 export interface PageFrameResult {
@@ -50,6 +53,7 @@ export function renderPage(ctx: CanvasRenderingContext2D, f: PageFrame, keepVect
   const result: PageFrameResult = { vectorDrawn: new Set(), focusStrokes: 0, annotationStrokes: 0 };
   f.previews.beginCollect();
   let focusLod: RenderLod | null = null;
+  let dragLod: RenderLod | null = null;
 
   for (const obj of page.live) {
     const distance = rectDistance(obj.bounds, view);
@@ -81,6 +85,10 @@ export function renderPage(ctx: CanvasRenderingContext2D, f: PageFrame, keepVect
         if (choice.kind === 'vector' && !bitmap) f.previews.request(obj, maxDensity(obj.bounds), distance);
       }
     }
+    if (f.drag?.obj === obj) {
+      dragLod = lod; // drawn after the other blocks, at its dragged place
+      continue;
+    }
     if (!visible) continue;
     if (obj === f.focus) {
       focusLod = lod; // drawn last, above other blocks and annotations
@@ -89,6 +97,11 @@ export function renderPage(ctx: CanvasRenderingContext2D, f: PageFrame, keepVect
     const n = obj.render(ctx, lod);
     if (lod.mode === 'vector') result.vectorDrawn.add(obj);
     if (obj === f.vectorObj) result.focusStrokes = n;
+  }
+
+  if (f.drag && dragLod) {
+    drawDragged(ctx, f.drag, dragLod, pageCam);
+    if (dragLod.mode === 'vector') result.vectorDrawn.add(f.drag.obj);
   }
 
   result.annotationStrokes = page.annotations.render(ctx, pageCam, clip);
@@ -110,6 +123,26 @@ export function renderPage(ctx: CanvasRenderingContext2D, f: PageFrame, keepVect
     ctx.strokeRect(r.x - 1.5, r.y - 1.5, r.w + 3, r.h + 3);
   }
   return result;
+}
+
+/**
+ * A dragged block: background over the new rectangle, content shifted by the drag
+ * offset (zero for a resize: the drawing stays in place on the page) and clipped to it.
+ */
+function drawDragged(ctx: CanvasRenderingContext2D, d: DragOverride, lod: RenderLod, pageCam: Camera): void {
+  const r = rectToScreen(pageCam, d.rect);
+  ctx.save();
+  ctx.fillStyle = CANVAS_BG;
+  ctx.fillRect(r.x, r.y, r.w, r.h);
+  ctx.beginPath();
+  ctx.rect(r.x, r.y, r.w, r.h);
+  ctx.clip();
+  const cam = { x: pageCam.x + d.offset.x * pageCam.scale, y: pageCam.y + d.offset.y * pageCam.scale, scale: pageCam.scale };
+  d.obj.render(ctx, { ...lod, cam });
+  ctx.restore();
+  ctx.strokeStyle = FRAME_COLOR;
+  ctx.lineWidth = 1;
+  ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
 }
 
 function drawPageBounds(ctx: CanvasRenderingContext2D, cam: Camera, b: Rect): void {

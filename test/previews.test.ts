@@ -209,4 +209,26 @@ describe('PreviewManager: time-sliced building and budget', () => {
     expect(m.stats()).toMatchObject({ count: 0, bytes: 0 });
     expect(liveBytes()).toBe(0);
   });
+  it('moving a block keeps its preview; resizing makes it stale and hides the stretched bitmap', () => {
+    const o = new CanvasObject({ id: 'r', bounds: block, z: 0, updatedAt: 0, strokes: generateTestCanvas(9, 0, 5) });
+    const m = new PreviewManager(PREVIEW_BUDGET_BYTES, () => 0);
+    m.beginCollect();
+    m.request(o, 1, 0);
+    m.step(1e9, () => 0);
+    expect(m.fresh(o)).toBe(true);
+    const builds = created.length;
+    o.setBounds({ ...block, x: 500, y: -300 }); // move: same size, same content
+    expect(m.fresh(o)).toBe(true);
+    expect(m.bitmap(o)).toBeDefined();
+    m.step(1e9, () => 0);
+    expect(created.length).toBe(builds); // nothing rebuilt
+    o.setBounds({ x: 500, y: -300, w: 800, h: 420 }); // resize at the right edge: contentHash unchanged
+    expect(m.fresh(o)).toBe(false);
+    expect(m.bitmap(o)).toBeUndefined();
+    m.beginCollect();
+    m.request(o, 1, 0);
+    m.step(1e9, () => 0);
+    expect(m.fresh(o)).toBe(true);
+    expect(created[created.length - 1]!.width).toBe(800);
+  });
 });

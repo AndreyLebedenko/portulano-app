@@ -52,6 +52,14 @@ export function widthToLocal(widthPx: number, scale: number): number {
   return Math.fround(widthPx / scale);
 }
 
+/**
+ * Copy of the stroke shifted by (dx, dy) local units: float64 addition to every
+ * point; tool, colour, width and quantStep are unchanged (the .ink format is too).
+ */
+export function translateStroke(s: Stroke, dx: number, dy: number): Stroke {
+  return { ...s, points: s.points.map((p) => ({ ...p, x: p.x + dx, y: p.y + dy })) };
+}
+
 export interface BBox {
   minX: number;
   minY: number;

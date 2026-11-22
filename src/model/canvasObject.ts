@@ -34,7 +34,7 @@ export const FRAME_COLOR = '#b7bfcc';
 export class CanvasObject implements PageObject {
   readonly kind = 'canvas' as const;
   readonly id: string;
-  readonly bounds: Rect;
+  private _bounds: Rect;
   z: number;
   readonly broken: string | undefined;
   private _updatedAt: number;
@@ -51,13 +51,18 @@ export class CanvasObject implements PageObject {
     private readonly clock: () => number = Date.now,
   ) {
     this.id = init.id;
-    this.bounds = { ...init.bounds };
+    this._bounds = { ...init.bounds };
     this.z = init.z;
     this._updatedAt = init.updatedAt;
     this._deletedAt = init.deletedAt;
     this._strokes = init.strokes ?? [];
     this.encoded = init.encoded ?? null;
     this.broken = init.broken;
+  }
+
+  /** In page coordinates. Treat as read-only: change it with setBounds(). */
+  get bounds(): Rect {
+    return this._bounds;
   }
 
   get updatedAt(): number {
@@ -100,9 +105,24 @@ export class CanvasObject implements PageObject {
     this.outlines.retain(this._strokes);
   }
 
+  /**
+   * Moves/resizes the block (manifest only; the content is not touched, so
+   * contentHash stays). Allowed for a read-only block too: its bytes are kept.
+   */
+  setBounds(r: Rect): void {
+    this._bounds = { ...r };
+    this._updatedAt = this.clock();
+  }
+
   markDeleted(): void {
     this._deletedAt = this.clock();
     this._updatedAt = this._deletedAt;
+  }
+
+  /** Undoes markDeleted (undo of a block deletion). */
+  restore(): void {
+    this._deletedAt = undefined;
+    this._updatedAt = this.clock();
   }
 
   /** Encoded .ink of the current strokes (cached until the next edit). */

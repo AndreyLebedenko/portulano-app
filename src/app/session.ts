@@ -59,6 +59,21 @@ export class PageSession {
     return this.saver.flush();
   }
 
+  /** Removes all strokes of blocks and annotations (blocks stay) and saves; false if saving failed. */
+  async clearStrokes(): Promise<boolean> {
+    for (const o of this.page.live) {
+      if (o.broken || o.strokes.length === 0) continue;
+      o.setStrokes([]);
+      this.objectChanged(o.id);
+    }
+    if (!this.page.annotations.broken) {
+      this.page.annotations.setStrokes([]);
+      this.annotationsChanged();
+    }
+    await this.flush();
+    return !this.hasPending;
+  }
+
   private async write(ids: ReadonlySet<string>): Promise<void> {
     if (!this.store) return;
     const inks = new Map<string, Uint8Array>();

@@ -68,6 +68,10 @@ export interface PageObject {
   serialize(): SerializedObject;
   /** Tombstone: sets deletedAt (and updatedAt); the record is kept. */
   markDeleted(): void;
+  /** Clears deletedAt (undo of a deletion); updates updatedAt. */
+  restore(): void;
+  /** Moves/resizes the object in parent coordinates; updates updatedAt. */
+  setBounds(r: Rect): void;
 }
 
 export function inkRefFor(objectId: string): string {

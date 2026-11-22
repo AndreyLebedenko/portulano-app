@@ -41,6 +41,17 @@ export function drawStroke(ctx: CanvasRenderingContext2D, s: Stroke, cam: Camera
   fillOutline(ctx, outline, cam, colorToCss(s.color));
 }
 
+/** Draw a finished stroke clipped to the screen rectangle `clip` (identity transform × dpr). */
+export function drawStrokeClipped(ctx: CanvasRenderingContext2D, dpr: number, clip: Rect, s: Stroke, cam: Camera, outline: Float64Array): void {
+  ctx.save();
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.beginPath();
+  ctx.rect(clip.x, clip.y, clip.w, clip.h);
+  ctx.clip();
+  drawStroke(ctx, s, cam, outline);
+  ctx.restore();
+}
+
 /** Draw an in-progress stroke whose points are in SCREEN coordinates. */
 export function drawLiveStroke(
   ctx: CanvasRenderingContext2D,
@@ -117,6 +128,16 @@ export class OutlineCache {
 
   has(s: Stroke): boolean {
     return this.map.has(s);
+  }
+
+  /** Stores a known outline (e.g. a translated copy of a moved stroke's outline). */
+  put(s: Stroke, outline: Float64Array): void {
+    this.map.set(s, outline);
+  }
+
+  /** Cached outline or undefined (no computation). */
+  peek(s: Stroke): Float64Array | undefined {
+    return this.map.get(s);
   }
 
   /** Computes missing outlines until `deadline` (clock `now`); true when all are cached. */

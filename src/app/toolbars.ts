@@ -1,12 +1,13 @@
-// Tool panels. In focus: the full pen panel (pen, eraser, 3 widths, 4 colours).
-// Outside focus: the page toolbar (Р-6.10, Р-5.5): quick pen, eraser, new canvas,
-// plus width and colour for annotations. The two have separate state.
+// Tool panels. In focus: the full pen panel (pen, eraser, lasso, 3 widths, 4 colours).
+// Outside focus: the page toolbar (Р-6.10, Р-5.5): select, quick pen, eraser, new
+// canvas, plus width and colour for annotations. The two have separate state.
+// Both end with "Отменить" / "Повторить" (disabled when there is nothing to undo/redo).
 
 import { crumbLabel, type Crumb, type Breadcrumbs } from '../view/breadcrumbs';
 import { COLORS, WIDTHS_PX, colorHex } from './scene';
 
-export type FocusTool = 'pen' | 'eraser';
-export type PageTool = 'quickPen' | 'eraser' | 'newCanvas';
+export type FocusTool = 'pen' | 'eraser' | 'lasso';
+export type PageTool = 'select' | 'quickPen' | 'eraser' | 'newCanvas';
 
 export interface ToolState {
   focusTool: FocusTool;
@@ -54,15 +55,37 @@ function makeBar(
   return btns;
 }
 
+export interface UndoActions {
+  undo: () => void;
+  redo: () => void;
+}
+
+function undoButtons(bar: HTMLElement, a: UndoActions): { undo: HTMLButtonElement; redo: HTMLButtonElement } {
+  const mk = (label: string, onClick: () => void) => {
+    const el = document.createElement('button');
+    el.className = 'history';
+    el.textContent = label;
+    el.addEventListener('click', onClick);
+    bar.appendChild(el);
+    return el;
+  };
+  return { undo: mk('Отменить', a.undo), redo: mk('Повторить', a.redo) };
+}
+
+/** Gap kept between the bottom toolbar and framed content / floating panels, px. */
+const BAR_GAP = 8;
+
 export class Toolbars {
   private readonly penBtns: Btn[];
   private readonly pageBtns: Btn[];
+  private readonly history: { undo: HTMLButtonElement; redo: HTMLButtonElement }[];
 
   constructor(
     readonly state: ToolState,
     private readonly penbar: HTMLElement,
     private readonly pagebar: HTMLElement,
     changed: () => void,
+    undo: UndoActions,
   ) {
     const s = state;
     this.penBtns = makeBar(
@@ -70,6 +93,7 @@ export class Toolbars {
       [
         { label: 'Перо', on: () => s.focusTool === 'pen', pick: () => (s.focusTool = 'pen') },
         { label: 'Ластик', on: () => s.focusTool === 'eraser', pick: () => (s.focusTool = 'eraser') },
+        { label: 'Лассо', on: () => s.focusTool === 'lasso', pick: () => (s.focusTool = 'lasso') },
       ],
       { get: () => s.focusWidth, set: (w) => ((s.focusWidth = w), (s.focusTool = 'pen')) },
       { get: () => s.focusColor, set: (c) => ((s.focusColor = c), (s.focusTool = 'pen')) },
@@ -78,6 +102,7 @@ export class Toolbars {
     this.pageBtns = makeBar(
       pagebar,
       [
+        { label: 'Выбор', on: () => s.pageTool === 'select', pick: () => (s.pageTool = 'select') },
         { label: 'Быстрое перо', on: () => s.pageTool === 'quickPen', pick: () => (s.pageTool = 'quickPen') },
         { label: 'Ластик', on: () => s.pageTool === 'eraser', pick: () => (s.pageTool = 'eraser') },
         { label: 'Новый canvas', on: () => s.pageTool === 'newCanvas', pick: () => (s.pageTool = 'newCanvas') },
@@ -86,12 +111,24 @@ export class Toolbars {
       { get: () => s.annColor, set: (c) => ((s.annColor = c), (s.pageTool = 'quickPen')) },
       changed,
     );
+    this.history = [undoButtons(penbar, undo), undoButtons(pagebar, undo)];
   }
 
-  update(inFocus: boolean, ready: boolean): void {
+  /** Screen strip taken by the visible bottom toolbar (1 or 2 rows) plus a small gap, px. */
+  bottomInset(viewH: number): number {
+    const bar = this.penbar.classList.contains('hidden') ? this.pagebar : this.penbar;
+    const r = bar.getBoundingClientRect();
+    return (r.height > 0 ? Math.max(0, viewH - r.top) : 0) + BAR_GAP;
+  }
+
+  update(inFocus: boolean, ready: boolean, canUndo: boolean, canRedo: boolean): void {
     this.penbar.classList.toggle('hidden', !inFocus);
     this.pagebar.classList.toggle('hidden', inFocus || !ready);
     for (const b of [...this.penBtns, ...this.pageBtns]) b.el.classList.toggle('on', b.on());
+    for (const h of this.history) {
+      h.undo.disabled = !canUndo;
+      h.redo.disabled = !canRedo;
+    }
   }
 }
 

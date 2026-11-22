@@ -26,6 +26,9 @@ interface Entry {
   hash: string;
   /** Object revision the hash was last confirmed for (cheap fast path). */
   revision: number;
+  /** Block size (page units) the bitmap was drawn for; a resized block needs a new one. */
+  bw: number;
+  bh: number;
 }
 
 interface Job {
@@ -38,7 +41,11 @@ interface Job {
   canvas: HTMLCanvasElement;
   ctx: CanvasRenderingContext2D;
   next: number;
+  bw: number;
+  bh: number;
 }
+
+const sameSize = (e: { bw: number; bh: number }, obj: CanvasObject) => e.bw === obj.bounds.w && e.bh === obj.bounds.h;
 
 interface Want {
   obj: CanvasObject;
@@ -86,15 +93,19 @@ export class PreviewManager {
     return this._version;
   }
 
-  /** Bitmap to draw for the object (possibly stale or of another density), if any. */
+  /**
+   * Bitmap to draw for the object (possibly stale or of another density), if any.
+   * Not after a resize: a bitmap of another size would be drawn stretched.
+   */
   bitmap(obj: CanvasObject): HTMLCanvasElement | undefined {
-    return this.entries.get(obj.id)?.canvas;
+    const e = this.entries.get(obj.id);
+    return e && sameSize(e, obj) ? e.canvas : undefined;
   }
 
-  /** Is the cached preview drawn from the object's current content (by contentHash)? */
+  /** Is the cached preview drawn from the object's current content (by contentHash) and size? */
   fresh(obj: CanvasObject): boolean {
     const e = this.entries.get(obj.id);
-    if (!e) return false;
+    if (!e || !sameSize(e, obj)) return false;
     if (e.revision === obj.revision) return true;
     if (e.hash !== obj.contentHash) return false;
     e.revision = obj.revision;
@@ -119,6 +130,15 @@ export class PreviewManager {
     let bytes = this.job ? this.job.size.bytes : 0;
     for (const e of this.entries.values()) bytes += e.size.bytes;
     return { count: this.entries.size, bytes, queued: this.queued, building: this.job?.obj.id ?? null };
+  }
+
+  /** Drops the preview of one object (deleted block). */
+  forget(id: string): void {
+    this.evict(id);
+    if (this.job?.obj.id === id) {
+      freeCanvas(this.job.canvas);
+      this.job = null;
+    }
   }
 
   /** Drops everything (page switch). */
@@ -161,7 +181,7 @@ export class PreviewManager {
     const j = this.job;
     if (j) {
       const w = this.wants.get(j.obj.id);
-      if (!w || w.density !== j.requested || j.obj.revision !== j.revision) {
+      if (!w || w.density !== j.requested || j.obj.revision !== j.revision || !sameSize(j, j.obj)) {
         freeCanvas(j.canvas);
         this.job = null;
       }
@@ -220,6 +240,8 @@ export class PreviewManager {
         canvas,
         ctx,
         next: 0,
+        bw: obj.bounds.w,
+        bh: obj.bounds.h,
       };
       return true;
     }
@@ -237,7 +259,7 @@ export class PreviewManager {
     }
     const old = this.entries.get(j.obj.id);
     if (old) freeCanvas(old.canvas);
-    this.entries.set(j.obj.id, { canvas: j.canvas, size: j.size, requested: j.requested, hash: j.hash, revision: j.revision });
+    this.entries.set(j.obj.id, { canvas: j.canvas, size: j.size, requested: j.requested, hash: j.hash, revision: j.revision, bw: j.bw, bh: j.bh });
     this.job = null;
     this._version++;
   }

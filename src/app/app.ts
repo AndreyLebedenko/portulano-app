@@ -1,16 +1,16 @@
-// Page app: cameras, focus mode, input routing and the frame loop. Rendering of
-// the page is in pageView.ts, previews in previews.ts, panels in toolbars.ts,
-// the minimap in minimapView.ts, loading/saving in session.ts; logic lives in the
-// pure modules (model/, view/, ink/, input/).
+// Page app: cameras, focus mode, input routing, undo/redo and the frame loop.
+// Rendering of the page is in pageView.ts, previews in previews.ts, panels in
+// toolbars.ts, the minimap in minimapView.ts, loading/saving in session.ts, pen
+// gestures in penTools.ts / selectTool.ts / lassoTool.ts; logic lives in the pure
+// modules (model/, view/, ink/, input/).
 
-import { ActiveStroke } from '../ink/activeStroke';
-import { eraserHits, sampleSegment } from '../ink/geometry';
-import { Tool, bboxIntersects, type InkPoint, type Stroke } from '../ink/stroke';
+import type { Stroke } from '../ink/stroke';
 import { InputLayer } from '../input/dom';
 import type { InputEvent, InputPoint } from '../input/types';
-import { bboxToRect } from '../model/annotations';
 import type { CanvasObject } from '../model/canvasObject';
+import { createBlock } from '../model/edits';
 import { MAX_PAGE_SIDE } from '../model/growth';
+import { Histories, type Command } from '../model/history';
 import { NEW_CANVAS_H, NEW_CANVAS_W } from '../model/migrate';
 import { Breadcrumbs } from '../view/breadcrumbs';
 import {
@@ -19,35 +19,35 @@ import {
   PAGE_SCALE,
   composeCanvas,
   easeInOut,
-  fitRect,
   lerpCamera,
   pan,
   pinch,
   rectContains,
   screenToBlock,
-  toScreen,
   toWorld,
   visibleWorld,
   type Camera,
   type Vec,
 } from '../view/camera';
+import { focusFrame, type Insets } from '../view/layout';
 import { centerOn } from '../view/minimap';
 import { Diagnostics } from './diagnostics';
 import { checkSaveText, diagText } from './diagPanel';
+import { LassoTool } from './lassoTool';
 import { MinimapView } from './minimapView';
 import { overviewCamera, renderPage } from './pageView';
+import { CONSUMED, EraseGesture, InkGesture, type PenGesture } from './penTools';
 import { rectDistance } from './previewPlan';
 import { PreviewManager } from './previews';
-import { drawLiveStroke, drawStroke, rectToScreen, strokeBounds } from './render';
-import { ERASER_RADIUS_PX } from './scene';
+import { drawStrokeClipped, rectToScreen } from './render';
+import { SelectTool, type SelectHost } from './selectTool';
 import { PageSession, TEST_PAGE_TITLE, openTestPage, openUserPage } from './session';
 import { Toast, Toolbars, initialTools, renderCrumbs } from './toolbars';
 
 const FOCUS_ANIM_MS = 350;
 const CRUMB_ANIM_MS = 300;
-/** Screen space reserved for the top bar (crumbs) and the pen panel in focus. */
+/** Screen space reserved for the top bar (crumbs, exit button); the bottom toolbar is measured. */
 const TOP_BAR = 64;
-const BOTTOM_BAR = 80;
 const FOCUS_FILL = 0.92;
 /** Preview building gets the rest of this much of each frame (at least MIN_SLICE_MS). */
 const FRAME_WORK_MS = 8;
@@ -63,14 +63,6 @@ interface Anim {
   toInner: Camera;
   done?: () => void;
 }
-
-/** What the pen is doing right now. */
-type PenMode =
-  | { kind: 'none' }
-  | { kind: 'ink'; target: CanvasObject | 'annotations'; stroke: ActiveStroke; cam: Camera; simulate: boolean }
-  | { kind: 'erase'; target: CanvasObject | 'annotations'; cam: Camera; last: Vec | null; screen: Vec | null }
-  /** The pen-down was consumed (new canvas, refused stroke): ignore until pen up. */
-  | { kind: 'consumed' };
 
 function $(id: string): HTMLElement {
   const el = document.getElementById(id);
@@ -92,6 +84,8 @@ export class App {
   private userSession: PageSession | null = null;
   private busy = false;
   private pageCam: Camera = IDENTITY;
+  /** Screen strips of the top bar and the bottom toolbar (measured). */
+  private bars: Insets = { top: TOP_BAR, bottom: 80 };
   /** The user moved the page camera; until then a resize re-fits the overview. */
   private camTouched = false;
 
@@ -110,7 +104,13 @@ export class App {
   private snapshot: { page: Camera; inner: Camera } | null = null;
 
   private readonly toolbars: Toolbars;
-  private pen: PenMode = { kind: 'none' };
+  /** What the pen is doing right now (null: pen up). */
+  private gesture: PenGesture | null = null;
+  /** Undo/redo of the current page (session memory only, Р-6.10). */
+  private readonly histories = new Histories();
+  private readonly host: SelectHost = this.makeHost();
+  private readonly select = new SelectTool(this.host, $('selbar'));
+  private readonly lasso = new LassoTool(this.host, $('lassobar'));
 
   private readonly previews = new PreviewManager();
   private previewVersion = 0;
@@ -142,7 +142,10 @@ export class App {
       this.pageCam = centerOn(this.pageCam, p, this.W, this.H);
       this.mainDirty = true;
     });
-    this.toolbars = new Toolbars(initialTools(), $('penbar'), $('pagebar'), () => this.updateUi());
+    this.toolbars = new Toolbars(initialTools(), $('penbar'), $('pagebar'), () => this.toolsChanged(), {
+      undo: () => this.undoRedo(false),
+      redo: () => this.undoRedo(true),
+    });
 
     this.resize();
     window.addEventListener('resize', () => this.resize());
@@ -174,6 +177,9 @@ export class App {
       c.style.height = `${this.H}px`;
     }
     if (!this.camTouched && !this.focus && this.session) this.pageCam = this.overviewCamera();
+    this.measureBars();
+    this.finishAnim();
+    if (this.focus) this.pageCam = this.focusCamera(this.focus); // re-frame for the new size and toolbar height
     this.mainDirty = true;
     this.activeDirty = true;
   }
@@ -182,9 +188,13 @@ export class App {
     return this.page ? overviewCamera(this.page, this.W, this.H) : IDENTITY;
   }
 
+  /** After UI changes and resizes: the bottom toolbar may have 1 or 2 rows. */
+  private measureBars(): void {
+    this.bars = { top: TOP_BAR, bottom: this.toolbars.bottomInset(this.H) };
+  }
+
   private focusCamera(b: CanvasObject): Camera {
-    const cam = fitRect(b.bounds, this.W, this.H - TOP_BAR - BOTTOM_BAR, FOCUS_FILL, PAGE_SCALE);
-    return { ...cam, y: cam.y + TOP_BAR };
+    return focusFrame(b.bounds, this.W, this.H, this.bars, FOCUS_FILL, PAGE_SCALE);
   }
 
   /** local → screen camera of the focused block. */
@@ -209,12 +219,15 @@ export class App {
   }
 
   private setSession(s: PageSession): void {
+    this.cancelPen();
     this.session = s;
     this.previews.clear();
+    this.histories.clear();
+    this.select.clear();
+    this.lasso.clear();
     this.focus = this.vectorBlock = this.keepVector = this.lastFocused = null;
     this.crumbs = null;
     this.anim = null;
-    this.pen = { kind: 'none' };
     this.camTouched = false;
     this.pageCam = this.overviewCamera();
     this.mainDirty = this.activeDirty = true;
@@ -258,6 +271,7 @@ export class App {
     this.finishAnim();
     this.camTouched = true;
     this.cancelPen();
+    this.select.clear();
     this.savedPageCam = this.pageCam;
     this.focus = b;
     this.vectorBlock = b;
@@ -265,8 +279,8 @@ export class App {
     this.lastFocused = b;
     this.inner = IDENTITY;
     this.crumbs = new Breadcrumbs(IDENTITY, now);
+    this.updateUi(); // shows the pen panel first: its height is measured for the frame
     this.startAnim(now, FOCUS_ANIM_MS, this.focusCamera(b), IDENTITY);
-    this.updateUi();
   }
 
   private exitFocus(now: number): void {
@@ -274,6 +288,7 @@ export class App {
     if (!b) return;
     this.finishAnim();
     this.cancelPen();
+    this.lasso.clear();
     this.focus = null;
     this.crumbs = null;
     this.startAnim(now, FOCUS_ANIM_MS, this.savedPageCam ?? this.overviewCamera(), IDENTITY, () => {
@@ -379,145 +394,133 @@ export class App {
     }
   }
 
-  private toLocal(cam: Camera, p: InputPoint): InkPoint {
-    const l = toWorld(cam, p);
-    const q: InkPoint = { x: l.x, y: l.y, pressure: p.pressure, t: p.t };
-    if (p.tiltX !== undefined) q.tiltX = p.tiltX;
-    if (p.tiltY !== undefined) q.tiltY = p.tiltY;
-    return q;
-  }
-
   private penDown(points: InputPoint[]): void {
     const first = points[0]!;
     const tools = this.toolbars.state;
     const b = this.focus;
-    let target: CanvasObject | 'annotations';
-    let cam: Camera;
-    let erase: boolean;
-    let style: { color: number; widthPx: number };
+    this.activeDirty = true;
     if (b) {
       if (!rectContains(rectToScreen(this.pageCam, b.bounds), first)) return; // pen outside the focused canvas
       if (b.broken) return this.refuse('Блок не прочитался и открыт только для просмотра');
-      target = b;
-      cam = this.canvasCam();
-      erase = tools.focusTool === 'eraser';
-      style = { color: tools.focusColor, widthPx: tools.focusWidth };
-    } else {
-      const page = this.session!.page;
-      if (tools.pageTool === 'newCanvas') return this.newCanvas(toWorld(this.pageCam, first));
-      if (page.annotations.broken) return this.refuse('Аннотации не прочитались и открыты только для просмотра');
-      target = 'annotations';
-      cam = this.pageCam;
-      erase = tools.pageTool === 'eraser';
-      style = { color: tools.annColor, widthPx: tools.annWidth };
-    }
-    if (erase) {
-      this.pen = { kind: 'erase', target, cam, last: null, screen: null };
-      this.erase(points);
+      const cam = this.canvasCam();
+      if (tools.focusTool === 'lasso') this.gesture = this.lasso.down(first, b, cam);
+      else if (tools.focusTool === 'eraser') this.gesture = new EraseGesture(this.host, b, cam, points);
+      else this.gesture = new InkGesture(this.host, b, cam, { color: tools.focusColor, widthPx: tools.focusWidth }, points);
       return;
     }
-    const stroke = new ActiveStroke({ tool: Tool.Pen, ...style }, cam.scale);
-    stroke.add(points.map((p) => this.toLocal(cam, p)));
-    this.pen = { kind: 'ink', target, stroke, cam, simulate: first.pointerType === 'mouse' };
-    this.activeDirty = true;
+    if (tools.pageTool === 'select') {
+      this.gesture = this.select.down(first);
+      return;
+    }
+    if (tools.pageTool === 'newCanvas') return this.newCanvas(toWorld(this.pageCam, first));
+    if (this.session!.page.annotations.broken) return this.refuse('Аннотации не прочитались и открыты только для просмотра');
+    this.gesture =
+      tools.pageTool === 'eraser'
+        ? new EraseGesture(this.host, 'annotations', this.pageCam, points)
+        : new InkGesture(this.host, 'annotations', this.pageCam, { color: tools.annColor, widthPx: tools.annWidth }, points);
   }
 
   private refuse(msg: string): void {
-    this.pen = { kind: 'consumed' };
+    this.gesture = CONSUMED;
     this.toast(msg);
   }
 
   private newCanvas(center: Vec): void {
-    const s = this.session!;
     const rect = { x: center.x - NEW_CANVAS_W / 2, y: center.y - NEW_CANVAS_H / 2, w: NEW_CANVAS_W, h: NEW_CANVAS_H };
-    const obj = s.page.addCanvas(rect);
-    this.pen = { kind: 'consumed' };
-    if (!obj) {
-      this.toast(`Здесь нельзя: страница не больше ${CEILING}`);
-      return;
-    }
-    s.objectChanged(obj.id);
+    const created = createBlock(this.session!.page, rect);
+    this.gesture = CONSUMED;
+    if (!created) return this.toast(`Здесь нельзя: страница не больше ${CEILING}`);
     this.toolbars.state.pageTool = 'quickPen';
-    this.mainDirty = true;
+    this.record(created.cmd);
     this.updateUi();
   }
 
   private penMove(points: InputPoint[], predicted: InputPoint[]): void {
-    const m = this.pen;
-    if (m.kind === 'erase') return this.erase(points);
-    if (m.kind !== 'ink') return;
-    m.stroke.add(points.map((p) => this.toLocal(m.cam, p)));
-    m.stroke.predict(predicted.map((p) => this.toLocal(m.cam, p)));
+    this.gesture?.move(points, predicted);
     this.activeDirty = true;
   }
 
   private penUp(): void {
-    const m = this.pen;
-    this.pen = { kind: 'none' };
+    const g = this.gesture;
+    this.gesture = null;
     this.activeDirty = true;
-    if (m.kind !== 'ink') return;
-    const stroke = m.stroke.finish();
-    const s = this.session;
-    if (!stroke || !s) return;
-    if (m.target === 'annotations') {
-      if (!s.page.canPlace(bboxToRect(strokeBounds(stroke)))) {
-        this.toast(`Штрих не сохранён: страница не больше ${CEILING}`);
-        return;
-      }
-      s.page.annotations.add(stroke);
-      s.annotationsChanged();
-      this.mainDirty = true;
-      return;
-    }
-    const b = m.target;
-    b.addStroke(stroke);
-    s.objectChanged(b.id);
-    if (!this.mainDirty && b === this.focus) {
-      // Move the finished stroke to the main layer without redrawing the rest.
-      const ctx = this.mainCtx;
-      const clip = rectToScreen(this.pageCam, b.bounds);
-      ctx.save();
-      ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-      ctx.beginPath();
-      ctx.rect(clip.x, clip.y, clip.w, clip.h);
-      ctx.clip();
-      drawStroke(ctx, stroke, m.cam, b.outlines.get(stroke));
-      ctx.restore();
-    } else {
-      this.mainDirty = true;
-    }
+    g?.up();
   }
 
+  /** Interrupts the pen gesture (what was already applied is kept and recorded). */
   private cancelPen(): void {
-    this.pen = { kind: 'none' };
+    const g = this.gesture;
+    this.gesture = null;
     this.activeDirty = true;
+    g?.cancel();
   }
 
-  private erase(points: InputPoint[]): void {
-    const m = this.pen;
-    const s = this.session;
-    if (m.kind !== 'erase' || !s) return;
-    const layer = m.target === 'annotations' ? s.page.annotations : m.target;
-    const radius = ERASER_RADIUS_PX / m.cam.scale;
-    let strokes: readonly Stroke[] = layer.strokes;
-    const before = strokes.length;
-    for (const sp of points) {
-      const p = toWorld(m.cam, sp);
-      const samples = m.last ? sampleSegment(m.last.x, m.last.y, p.x, p.y, radius) : [[p.x, p.y] as [number, number]];
-      for (const [x, y] of samples) {
-        const probe = { minX: x - radius, minY: y - radius, maxX: x + radius, maxY: y + radius };
-        strokes = strokes.filter((k) => !(bboxIntersects(strokeBounds(k), probe) && eraserHits(k, x, y, radius)));
-      }
-      m.last = p;
-      m.screen = sp;
-    }
-    this.activeDirty = true;
-    if (strokes.length !== before) {
-      layer.setStrokes(strokes);
-      if (m.target === 'annotations') s.annotationsChanged();
-      else s.objectChanged(m.target.id);
-      this.mainDirty = true;
-    }
+  // ---------- edits and history ----------
+
+  private makeHost(): SelectHost {
+    const app = this;
+    return {
+      get page() {
+        return app.session!.page;
+      },
+      get pageCam() {
+        return app.pageCam;
+      },
+      ceilingText: CEILING,
+      record: (cmd, scope, redraw) => app.record(cmd, scope, redraw),
+      changed: (id) => {
+        app.session?.objectChanged(id);
+        app.mainDirty = true;
+      },
+      drawFinished: (b, stroke, cam) => app.drawFinished(b, stroke, cam),
+      redrawMain: () => (app.mainDirty = true),
+      toast: (m) => app.toast(m),
+      canvasHistory: (id) => app.histories.peekCanvas(id),
+      resized: (o) => app.showVectorsUntilPreview(o),
+      enterFocus: (o) => app.enterFocus(o, performance.now()),
+      deleted: (o) => app.previews.forget(o.id),
+    };
+  }
+
+  /** Records an applied edit as one undo step (canvas `scope` or the page) and saves it. */
+  private record(cmd: Command | null, scope?: CanvasObject, redraw = true): void {
+    if (!cmd) return;
+    (scope ? this.histories.canvas(scope.id) : this.histories.page).push(cmd);
+    this.edited(cmd);
+    if (redraw) this.mainDirty = true;
+  }
+
+  private edited(cmd: Command): void {
+    this.session?.objectChanged(cmd.target);
+    const o = this.page?.find(cmd.target);
+    if (o?.deleted) this.previews.forget(o.id);
+    this.select.validate();
+    this.refreshButtons();
+  }
+
+  /** Undo/redo: of the focused canvas in focus, of the page outside focus. */
+  private undoRedo(redo: boolean): void {
+    if (!this.session) return;
+    this.cancelPen();
+    this.lasso.clear();
+    const h = this.focus ? this.histories.canvas(this.focus.id) : this.histories.page;
+    const cmd = redo ? h.redo() : h.undo();
+    if (!cmd) return;
+    const o = this.page?.find(cmd.target);
+    if (o && !this.focus) this.showVectorsUntilPreview(o);
+    this.edited(cmd);
+    this.mainDirty = true;
+  }
+
+  /** After a resize: vectors (when outlines are cached) instead of a placeholder until the new preview is built. */
+  private showVectorsUntilPreview(o: CanvasObject): void {
+    if (!o.deleted && o.strokes.length > 0 && o.outlines.size >= o.strokes.length && !this.previews.fresh(o)) this.keepVector = o;
+  }
+
+  private drawFinished(b: CanvasObject, stroke: Stroke, cam: Camera): void {
+    // Move the finished stroke to the main layer without redrawing the rest.
+    if (this.mainDirty || b !== this.focus) this.mainDirty = true;
+    else drawStrokeClipped(this.mainCtx, this.dpr, rectToScreen(this.pageCam, b.bounds), stroke, cam, b.outlines.get(stroke));
   }
 
   // ---------- rendering ----------
@@ -573,6 +576,7 @@ export class App {
         inner: this.inner,
         focus: this.focus,
         previews: this.previews,
+        drag: this.focus ? null : this.select.override,
       },
       this.keepVector,
     );
@@ -584,7 +588,14 @@ export class App {
         o.outlines.clear();
       }
     }
-    if (!this.focus) this.minimap.draw(page, this.pageCam, this.W, this.H, this.dpr);
+    if (this.focus) {
+      this.lasso.drawOverlay(ctx, this.canvasCam(), rectToScreen(this.pageCam, this.focus.bounds));
+    } else {
+      this.select.drawOverlay(ctx, this.pageCam);
+      this.minimap.draw(page, this.pageCam, this.W, this.H, this.dpr);
+    }
+    this.select.layoutBar(this.pageCam, this.W, this.H, !this.focus && !this.anim, this.bars);
+    this.lasso.layoutBar(this.canvasCam(), this.W, this.H, this.focus !== null && !this.anim, this.bars);
   }
 
   private renderActive(): void {
@@ -592,26 +603,7 @@ export class App {
     const ctx = this.activeCtx;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.clearRect(0, 0, this.W, this.H);
-    const m = this.pen;
-    if (m.kind !== 'ink' && m.kind !== 'erase') return;
-    ctx.save();
-    if (m.target !== 'annotations') {
-      const r = rectToScreen(this.pageCam, m.target.bounds);
-      ctx.beginPath();
-      ctx.rect(r.x, r.y, r.w, r.h);
-      ctx.clip();
-    }
-    if (m.kind === 'ink') {
-      const pts = m.stroke.renderPoints().map((p) => ({ ...p, ...toScreen(m.cam, p) }));
-      drawLiveStroke(ctx, pts, m.stroke.style.widthPx, m.stroke.style.color, m.simulate);
-    } else if (m.screen) {
-      ctx.beginPath();
-      ctx.arc(m.screen.x, m.screen.y, ERASER_RADIUS_PX, 0, Math.PI * 2);
-      ctx.strokeStyle = 'rgba(60,60,60,0.8)';
-      ctx.lineWidth = 1;
-      ctx.stroke();
-    }
-    ctx.restore();
+    this.gesture?.drawActive(ctx);
   }
 
   // ---------- UI ----------
@@ -633,10 +625,23 @@ export class App {
     this.updateUi();
   }
 
+  private toolsChanged(): void {
+    const t = this.toolbars.state;
+    if (t.pageTool !== 'select') this.select.clear();
+    if (t.focusTool !== 'lasso') this.lasso.clear();
+    this.updateUi();
+  }
+
+  private refreshButtons(): void {
+    const h = this.focus ? this.histories.peekCanvas(this.focus.id) : this.histories.page;
+    this.toolbars.update(this.focus !== null, this.session !== null, h?.canUndo ?? false, h?.canRedo ?? false);
+  }
+
   private updateUi(): void {
     const inFocus = this.focus !== null;
     const ready = this.session !== null;
-    this.toolbars.update(inFocus, ready);
+    this.refreshButtons();
+    this.measureBars();
     $('exit').classList.toggle('hidden', !inFocus);
     $('crumbs').classList.toggle('hidden', !inFocus);
     this.minimap.setVisible(!inFocus && ready);
@@ -685,17 +690,11 @@ export class App {
     const s = this.session;
     if (!s || !confirm(`Удалить все штрихи и аннотации на странице «${s.page.title}»? Блоки останутся. Отменить нельзя.`)) return;
     this.cancelPen();
-    for (const o of s.page.live) {
-      if (o.broken || o.strokes.length === 0) continue;
-      o.setStrokes([]);
-      s.objectChanged(o.id);
-    }
-    if (!s.page.annotations.broken) {
-      s.page.annotations.setStrokes([]);
-      s.annotationsChanged();
-    }
+    this.lasso.clear();
+    this.histories.clear();
+    this.refreshButtons();
+    const done = s.clearStrokes();
     this.mainDirty = true;
-    await s.flush();
-    $('check-result').textContent = s.hasPending ? 'Не удалось сохранить очистку (см. диагностику).' : 'Данные очищены.';
+    $('check-result').textContent = (await done) ? 'Данные очищены.' : 'Не удалось сохранить очистку (см. диагностику).';
   }
 }
