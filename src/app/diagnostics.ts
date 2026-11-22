@@ -19,6 +19,14 @@ export function summarize(samples: readonly number[]): Summary {
 }
 
 const WINDOW = 300;
+/** Frames over which the longest frame is reported. */
+export const LONG_FRAME_WINDOW = 120;
+
+function maxOf(a: readonly number[]): number {
+  let m = NaN;
+  for (const v of a) if (!(v <= m)) m = v;
+  return m;
+}
 
 function pushBounded(arr: number[], v: number, max = WINDOW): void {
   arr.push(v);
@@ -37,6 +45,10 @@ export class Diagnostics {
   private pendingEventTimes: number[] = [];
   private eventToFrame: number[] = [];
   private frameTimes: number[] = [];
+  /** Intervals between consecutive frames, ms (last LONG_FRAME_WINDOW). */
+  private frameIntervals: number[] = [];
+  /** Time spent inside the frame callback, ms (last LONG_FRAME_WINDOW). */
+  private frameWork: number[] = [];
 
   onRaw(raw: RawPointer, coalescedSupported: boolean): void {
     this.coalescedSupported = coalescedSupported;
@@ -56,7 +68,19 @@ export class Diagnostics {
   onFrame(now: number): void {
     for (const t of this.pendingEventTimes) pushBounded(this.eventToFrame, now - t);
     this.pendingEventTimes = [];
+    const prev = this.frameTimes[this.frameTimes.length - 1];
+    if (prev !== undefined) pushBounded(this.frameIntervals, now - prev, LONG_FRAME_WINDOW);
     pushBounded(this.frameTimes, now, 240);
+  }
+
+  /** Call at the end of a frame callback with the time it took. */
+  onFrameWork(ms: number): void {
+    pushBounded(this.frameWork, ms, LONG_FRAME_WINDOW);
+  }
+
+  /** Longest interval between frames and longest frame callback over the last LONG_FRAME_WINDOW frames. */
+  longestFrame(): { interval: number; work: number } {
+    return { interval: maxOf(this.frameIntervals), work: maxOf(this.frameWork) };
   }
 
   fps(now: number): number {

@@ -1,0 +1,153 @@
+// One frame of the page outside the active-stroke layer: background, grid, page
+// bounds, objects with their LOD (vector / preview / placeholder), annotations and
+// the focus dimming. Preview requests for visible and nearby blocks are issued here.
+
+import type { CanvasObject } from '../model/canvasObject';
+import type { Page } from '../model/page';
+import type { RenderLod } from '../model/pageObject';
+import { PAGE_SCALE, fitRect, toScreen, toWorld, visibleWorld, type Camera, type Rect } from '../view/camera';
+import { unionRects } from '../model/growth';
+import { chooseLod, maxDensity, rectDistance } from './previewPlan';
+import type { PreviewManager } from './previews';
+import { rectToScreen } from './render';
+
+/** Blocks within this many viewport sizes around the viewport get previews ahead of time. */
+const PREFETCH_MARGIN = 0.5;
+
+export interface PageFrame {
+  page: Page;
+  pageCam: Camera;
+  W: number;
+  H: number;
+  dpr: number;
+  /** Focused block (also during the exit animation), drawn as vectors with `inner`. */
+  vectorObj: CanvasObject | null;
+  inner: Camera;
+  /** Block in focus: the rest of the page is dimmed. */
+  focus: CanvasObject | null;
+  previews: PreviewManager;
+}
+
+export interface PageFrameResult {
+  /** Objects drawn as vectors this frame (their outline caches must be kept). */
+  vectorDrawn: Set<CanvasObject>;
+  /** Strokes drawn for the vector (focused) block. */
+  focusStrokes: number;
+  annotationStrokes: number;
+}
+
+export function renderPage(ctx: CanvasRenderingContext2D, f: PageFrame, keepVector: CanvasObject | null): PageFrameResult {
+  const { page, pageCam, W, H } = f;
+  const clip: Rect = { x: 0, y: 0, w: W, h: H };
+  ctx.fillStyle = '#e9ecf1';
+  ctx.fillRect(0, 0, W, H);
+  drawGrid(ctx, pageCam, W, H);
+  drawPageBounds(ctx, pageCam, page.bounds);
+
+  const view = visibleWorld(pageCam, W, H);
+  const margin = Math.max(view.w, view.h) * PREFETCH_MARGIN;
+  const screenDensity = pageCam.scale * f.dpr;
+  const result: PageFrameResult = { vectorDrawn: new Set(), focusStrokes: 0, annotationStrokes: 0 };
+  f.previews.beginCollect();
+  let focusLod: RenderLod | null = null;
+
+  for (const obj of page.live) {
+    const distance = rectDistance(obj.bounds, view);
+    if (distance > margin) continue;
+    const visible = distance === 0;
+    const lod: RenderLod = { cam: pageCam, clip, mode: 'placeholder' };
+    if (obj === f.vectorObj) {
+      lod.mode = 'vector';
+      lod.inner = f.inner;
+    } else if (obj.strokes.length === 0) {
+      lod.mode = 'vector'; // nothing to draw but the background
+    } else {
+      const choice = chooseLod(obj.bounds, screenDensity);
+      const bitmap = f.previews.bitmap(obj);
+      if (obj === keepVector && !f.previews.fresh(obj)) {
+        // Just left focus with edits: vectors (outlines are cached) until the new preview is ready.
+        lod.mode = 'vector';
+        if (choice.kind === 'preview') f.previews.request(obj, choice.density, distance);
+      } else if (choice.kind === 'vector' && obj.outlines.size >= obj.strokes.length) {
+        lod.mode = 'vector';
+      } else {
+        if (choice.kind === 'vector') f.previews.requestWarm(obj, distance);
+        else f.previews.request(obj, choice.density, distance);
+        if (bitmap) {
+          lod.mode = 'preview';
+          lod.preview = bitmap;
+        }
+        // A block zoomed past the largest preview needs at least some bitmap meanwhile.
+        if (choice.kind === 'vector' && !bitmap) f.previews.request(obj, maxDensity(obj.bounds), distance);
+      }
+    }
+    if (!visible) continue;
+    if (obj === f.focus) {
+      focusLod = lod; // drawn last, above other blocks and annotations
+      continue;
+    }
+    const n = obj.render(ctx, lod);
+    if (lod.mode === 'vector') result.vectorDrawn.add(obj);
+    if (obj === f.vectorObj) result.focusStrokes = n;
+  }
+
+  result.annotationStrokes = page.annotations.render(ctx, pageCam, clip);
+
+  if (f.focus) {
+    // In focus the edited block is on top: overlapping blocks and annotations must not cover it.
+    if (focusLod) {
+      result.focusStrokes = f.focus.render(ctx, focusLod);
+      result.vectorDrawn.add(f.focus);
+    }
+    const r = rectToScreen(pageCam, f.focus.bounds);
+    ctx.beginPath();
+    ctx.rect(0, 0, W, H);
+    ctx.rect(r.x, r.y, r.w, r.h);
+    ctx.fillStyle = 'rgba(30, 35, 45, 0.45)';
+    ctx.fill('evenodd');
+    ctx.strokeStyle = '#2f7df6';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(r.x - 1.5, r.y - 1.5, r.w + 3, r.h + 3);
+  }
+  return result;
+}
+
+function drawPageBounds(ctx: CanvasRenderingContext2D, cam: Camera, b: Rect): void {
+  const r = rectToScreen(cam, b);
+  ctx.save();
+  ctx.setLineDash([6, 6]);
+  ctx.strokeStyle = '#a9b3c4';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(Math.round(r.x) + 0.5, Math.round(r.y) + 0.5, Math.round(r.w), Math.round(r.h));
+  ctx.restore();
+}
+
+function drawGrid(ctx: CanvasRenderingContext2D, cam: Camera, W: number, H: number): void {
+  const step = 50;
+  const px = step * cam.scale;
+  if (px < 12) return;
+  const o = toWorld(cam, { x: 0, y: 0 });
+  ctx.strokeStyle = '#dde1e8';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let gx = Math.floor(o.x / step) * step; ; gx += step) {
+    const sx = toScreen(cam, { x: gx, y: 0 }).x;
+    if (sx > W) break;
+    ctx.moveTo(Math.round(sx) + 0.5, 0);
+    ctx.lineTo(Math.round(sx) + 0.5, H);
+  }
+  for (let gy = Math.floor(o.y / step) * step; ; gy += step) {
+    const sy = toScreen(cam, { x: 0, y: gy }).y;
+    if (sy > H) break;
+    ctx.moveTo(0, Math.round(sy) + 0.5);
+    ctx.lineTo(W, Math.round(sy) + 0.5);
+  }
+  ctx.stroke();
+}
+
+
+/** Page camera showing all content (or the page bounds when empty), 90 % of the viewport. */
+export function overviewCamera(page: Page, W: number, H: number): Camera {
+  const r = unionRects(page.contentRects()) ?? page.bounds;
+  return fitRect(r, W, H, 0.9, PAGE_SCALE);
+}

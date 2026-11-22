@@ -14,7 +14,7 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="apple-touch-icon" href="/icon-180.png" />
     <link rel="icon" href="/icon-192.png" />
-    <title>Whiteboard — прототип canvas</title>
+    <title>Whiteboard — прототип</title>
   </head>
   <body>
     <!-- Work area: the only element that receives pen/touch input. No input fields anywhere (Scribble). -->
@@ -26,7 +26,10 @@
     <nav id="crumbs" class="hidden"></nav>
     <button id="exit" class="hidden">Выйти из фокуса</button>
     <div id="penbar" class="hidden"></div>
-    <div id="hint">Двойной тап пальцем по блоку — фокус. Один палец — сдвиг, два — масштаб.</div>
+    <div id="pagebar" class="hidden"></div>
+    <canvas id="minimap" class="hidden"></canvas>
+    <div id="hint">Загрузка…</div>
+    <div id="toast" class="hidden"></div>
 
     <button id="diag-toggle" title="Диагностика">⚙</button>
     <div id="diag" class="hidden">
@@ -34,6 +37,9 @@
       <div class="row">
         <button id="check-save">Проверить сохранение</button>
         <button id="clear-data">Очистить данные</button>
+      </div>
+      <div class="row">
+        <button id="test-page">Открыть тестовую страницу К-5</button>
       </div>
       <pre id="check-result"></pre>
     </div>

@@ -39,10 +39,22 @@ body {
 #crumbs,
 #exit,
 #penbar,
+#pagebar,
 #hint,
+#toast,
 #diag-toggle,
 #diag {
   touch-action: manipulation;
+}
+
+#minimap {
+  position: fixed;
+  top: calc(env(safe-area-inset-top) + 10px);
+  right: 12px;
+  touch-action: none;
+  background: rgba(233, 236, 241, 0.92);
+  border-radius: 8px;
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.25);
 }
 
 button {
@@ -91,11 +103,12 @@ button {
 #exit {
   position: fixed;
   top: calc(env(safe-area-inset-top) + 10px);
-  right: 72px;
+  right: 12px;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.15);
 }
 
-#penbar {
+#penbar,
+#pagebar {
   position: fixed;
   bottom: calc(env(safe-area-inset-bottom) + 12px);
   left: 50%;
@@ -108,23 +121,27 @@ button {
   box-shadow: 0 1px 6px rgba(0, 0, 0, 0.2);
 }
 
-#penbar button.on {
+#penbar button.on,
+#pagebar button.on {
   border-color: #2f7df6;
   box-shadow: inset 0 0 0 2px #2f7df6;
 }
 
-#penbar .color {
+#penbar .color,
+#pagebar .color {
   width: 44px;
   padding: 0;
   border: 3px solid #fff;
   box-shadow: 0 0 0 1px #c3cad6;
 }
 
-#penbar .color.on {
+#penbar .color.on,
+#pagebar .color.on {
   box-shadow: 0 0 0 3px #2f7df6;
 }
 
-#penbar .dot {
+#penbar .dot,
+#pagebar .dot {
   display: inline-block;
   border-radius: 50%;
   background: #1d1d1f;
@@ -144,9 +161,23 @@ button {
   white-space: nowrap;
 }
 
+#toast {
+  position: fixed;
+  bottom: calc(env(safe-area-inset-bottom) + 84px);
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(29, 29, 31, 0.88);
+  color: #fff;
+  border-radius: 10px;
+  padding: 8px 14px;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+/* Bottom right, so it never covers the minimap (top right). */
 #diag-toggle {
   position: fixed;
-  top: calc(env(safe-area-inset-top) + 10px);
+  bottom: calc(env(safe-area-inset-bottom) + 12px);
   right: 12px;
   font-size: 20px;
   padding: 0;
@@ -155,7 +186,7 @@ button {
 
 #diag {
   position: fixed;
-  top: calc(env(safe-area-inset-top) + 64px);
+  bottom: calc(env(safe-area-inset-bottom) + 66px);
   right: 12px;
   width: min(460px, calc(100vw - 24px));
   max-height: calc(100vh - 140px);
