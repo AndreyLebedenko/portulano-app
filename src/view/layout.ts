@@ -17,6 +17,11 @@ export function focusFrame(rect: Rect, W: number, H: number, insets: Insets, fil
   return { ...cam, y: cam.y + insets.top };
 }
 
+/** Work area of focus mode: the whole screen between the top and bottom bars. */
+export function workArea(W: number, H: number, insets: Insets): Rect {
+  return { x: 0, y: insets.top, w: W, h: Math.max(0, H - insets.top - insets.bottom) };
+}
+
 /** Distance between a floating panel and its target, px. */
 export const PANEL_GAP = 10;
 /** Distance between a floating panel and the left/right screen edge, px. */

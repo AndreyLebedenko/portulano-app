@@ -1,8 +1,11 @@
 // One frame of the page outside the active-stroke layer: background, grid, page
 // bounds, objects with their LOD (vector / preview / placeholder), annotations and
-// the focus dimming. Preview requests for visible and nearby blocks are issued here.
+// the focus layer (focusView.ts). Fully in focus the page is not drawn, only the
+// focus layer. Preview requests for visible and nearby blocks are issued here.
 
 import { CANVAS_BG, FRAME_COLOR, type CanvasObject } from '../model/canvasObject';
+import { drawFocusLayer, focusGeometry } from './focusView';
+import type { Insets } from '../view/layout';
 import type { Page } from '../model/page';
 import type { RenderLod } from '../model/pageObject';
 import { PAGE_SCALE, fitRect, toScreen, toWorld, visibleWorld, type Camera, type Rect } from '../view/camera';
@@ -24,8 +27,13 @@ export interface PageFrame {
   /** Focused block (also during the exit animation), drawn as vectors with `inner`. */
   vectorObj: CanvasObject | null;
   inner: Camera;
-  /** Block in focus: the rest of the page is dimmed. */
-  focus: CanvasObject | null;
+  /**
+   * Opacity of the focus layer of `vectorObj` (0 on the page, 1 in focus, between
+   * during the enter/exit animations). At 1 the page around is not drawn.
+   */
+  mix: number;
+  /** Top and bottom bars: the focus layer covers the screen between them. */
+  bars: Insets;
   previews: PreviewManager;
   /** Block being moved/resized with the "Выбор" tool (the model changes at pen up). */
   drag?: DragOverride | null;
@@ -44,6 +52,13 @@ export function renderPage(ctx: CanvasRenderingContext2D, f: PageFrame, keepVect
   const clip: Rect = { x: 0, y: 0, w: W, h: H };
   ctx.fillStyle = '#e9ecf1';
   ctx.fillRect(0, 0, W, H);
+  const fb = f.mix > 0 ? f.vectorObj : null;
+  const geom = fb && focusGeometry(pageCam, fb.bounds, f.inner, W, H, f.bars);
+  if (fb && geom && f.mix >= 1) {
+    // Fully in focus: only the canvas over the work area, the page around is not drawn.
+    const n = drawFocusLayer(ctx, fb, geom, 1);
+    return { vectorDrawn: new Set([fb]), focusStrokes: n, annotationStrokes: 0 };
+  }
   drawGrid(ctx, pageCam, W, H);
   drawPageBounds(ctx, pageCam, page.bounds);
 
@@ -90,7 +105,7 @@ export function renderPage(ctx: CanvasRenderingContext2D, f: PageFrame, keepVect
       continue;
     }
     if (!visible) continue;
-    if (obj === f.focus) {
+    if (obj === fb) {
       focusLod = lod; // drawn last, above other blocks and annotations
       continue;
     }
@@ -106,21 +121,14 @@ export function renderPage(ctx: CanvasRenderingContext2D, f: PageFrame, keepVect
 
   result.annotationStrokes = page.annotations.render(ctx, pageCam, clip);
 
-  if (f.focus) {
-    // In focus the edited block is on top: overlapping blocks and annotations must not cover it.
+  if (fb && geom) {
+    // Entering or leaving focus: the edited block is on top (overlapping blocks and
+    // annotations must not cover it), the focus layer fades in/out over the page.
     if (focusLod) {
-      result.focusStrokes = f.focus.render(ctx, focusLod);
-      result.vectorDrawn.add(f.focus);
+      result.focusStrokes = fb.render(ctx, focusLod);
+      result.vectorDrawn.add(fb);
     }
-    const r = rectToScreen(pageCam, f.focus.bounds);
-    ctx.beginPath();
-    ctx.rect(0, 0, W, H);
-    ctx.rect(r.x, r.y, r.w, r.h);
-    ctx.fillStyle = 'rgba(30, 35, 45, 0.45)';
-    ctx.fill('evenodd');
-    ctx.strokeStyle = '#2f7df6';
-    ctx.lineWidth = 3;
-    ctx.strokeRect(r.x - 1.5, r.y - 1.5, r.w + 3, r.h + 3);
+    result.focusStrokes += drawFocusLayer(ctx, fb, geom, f.mix);
   }
   return result;
 }

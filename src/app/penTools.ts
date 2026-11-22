@@ -13,7 +13,7 @@ import { strokesEdit } from '../model/edits';
 import type { Command, StrokeLayer } from '../model/history';
 import { ANNOTATIONS_KEY, type Page } from '../model/page';
 import { toScreen, toWorld, type Camera, type Vec } from '../view/camera';
-import { drawLiveStroke, rectToScreen, strokeBounds } from './render';
+import { drawLiveStroke, strokeBounds } from './render';
 import { ERASER_RADIUS_PX } from './scene';
 
 /** What the gestures need from the app. */
@@ -54,14 +54,6 @@ function layerOf(page: Page, t: InkTarget): StrokeLayer {
 }
 
 const targetId = (t: InkTarget) => (t === 'annotations' ? ANNOTATIONS_KEY : t.id);
-
-function clipTo(ctx: CanvasRenderingContext2D, pageCam: Camera, t: InkTarget): void {
-  if (t === 'annotations') return;
-  const r = rectToScreen(pageCam, t.bounds);
-  ctx.beginPath();
-  ctx.rect(r.x, r.y, r.w, r.h);
-  ctx.clip();
-}
 
 export function toLocal(cam: Camera, p: InputPoint): InkPoint {
   const l = toWorld(cam, p);
@@ -116,8 +108,8 @@ export class InkGesture implements PenGesture {
   cancel(): void {} // the unfinished stroke is dropped
 
   drawActive(ctx: CanvasRenderingContext2D): void {
+    // Not clipped to the block window: in focus the canvas covers the whole work area.
     ctx.save();
-    clipTo(ctx, this.host.pageCam, this.target);
     const pts = this.stroke.renderPoints().map((p) => ({ ...p, ...toScreen(this.cam, p) }));
     drawLiveStroke(ctx, pts, this.stroke.style.widthPx, this.stroke.style.color, this.simulate);
     ctx.restore();
@@ -178,7 +170,6 @@ export class EraseGesture implements PenGesture {
   drawActive(ctx: CanvasRenderingContext2D): void {
     if (!this.screen) return;
     ctx.save();
-    clipTo(ctx, this.host.pageCam, this.target);
     ctx.beginPath();
     ctx.arc(this.screen.x, this.screen.y, ERASER_RADIUS_PX, 0, Math.PI * 2);
     ctx.strokeStyle = 'rgba(60,60,60,0.8)';

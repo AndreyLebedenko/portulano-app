@@ -18,28 +18,26 @@ import {
   IDENTITY,
   PAGE_SCALE,
   composeCanvas,
-  easeInOut,
-  lerpCamera,
   pan,
   pinch,
-  rectContains,
   screenToBlock,
   toWorld,
   visibleWorld,
   type Camera,
   type Vec,
 } from '../view/camera';
-import { focusFrame, type Insets } from '../view/layout';
+import { focusMotion, type Motion } from '../view/focusMotion';
+import { focusFrame, workArea, type Insets } from '../view/layout';
 import { centerOn } from '../view/minimap';
 import { Diagnostics } from './diagnostics';
 import { checkSaveText, diagText } from './diagPanel';
 import { LassoTool } from './lassoTool';
 import { MinimapView } from './minimapView';
 import { overviewCamera, renderPage } from './pageView';
+import { drawFinishedInWindow, focusGeometry, focusPenGesture } from './focusView';
 import { CONSUMED, EraseGesture, InkGesture, type PenGesture } from './penTools';
 import { rectDistance } from './previewPlan';
 import { PreviewManager } from './previews';
-import { drawStrokeClipped, rectToScreen } from './render';
 import type { TransferHost } from './pageTransfer';
 import { SelectTool, type SelectHost } from './selectTool';
 import { PageSession, TEST_PAGE_TITLE, openTestPage, openUserPage } from './session';
@@ -55,13 +53,7 @@ const FRAME_WORK_MS = 8;
 const MIN_SLICE_MS = 2;
 const CEILING = `${MAX_PAGE_SIDE.toLocaleString('ru-RU')} × ${MAX_PAGE_SIDE.toLocaleString('ru-RU')}`;
 
-interface Anim {
-  start: number;
-  dur: number;
-  fromPage: Camera;
-  toPage: Camera;
-  fromInner: Camera;
-  toInner: Camera;
+interface Anim extends Motion {
   done?: () => void;
 }
 
@@ -100,6 +92,8 @@ export class App {
   private lastFocused: CanvasObject | null = null;
   private savedPageCam: Camera | null = null;
   private inner: Camera = IDENTITY;
+  /** Opacity of the focus layer (focusView.ts): 0 on the page, 1 in focus. */
+  private mix = 0;
   private crumbs: Breadcrumbs | null = null;
   private anim: Anim | null = null;
   private snapshot: { page: Camera; inner: Camera } | null = null;
@@ -200,6 +194,10 @@ export class App {
     return focusFrame(b.bounds, this.W, this.H, this.bars, FOCUS_FILL, PAGE_SCALE);
   }
 
+  private focusGeometry(b: CanvasObject) {
+    return focusGeometry(this.pageCam, b.bounds, this.inner, this.W, this.H, this.bars);
+  }
+
   /** local → screen camera of the focused block. */
   private canvasCam(): Camera {
     const b = this.vectorBlock ?? this.focus;
@@ -247,6 +245,7 @@ export class App {
     this.focus = this.vectorBlock = this.keepVector = this.lastFocused = null;
     this.crumbs = null;
     this.anim = null;
+    this.mix = 0;
     this.camTouched = false;
     this.pageCam = this.overviewCamera();
     this.mainDirty = this.activeDirty = true;
@@ -299,7 +298,7 @@ export class App {
     this.inner = IDENTITY;
     this.crumbs = new Breadcrumbs(IDENTITY, now);
     this.updateUi(); // shows the pen panel first: its height is measured for the frame
-    this.startAnim(now, FOCUS_ANIM_MS, this.focusCamera(b), IDENTITY);
+    this.startAnim(now, FOCUS_ANIM_MS, this.focusCamera(b), IDENTITY, 1);
   }
 
   private exitFocus(now: number): void {
@@ -310,28 +309,25 @@ export class App {
     this.lasso.clear();
     this.focus = null;
     this.crumbs = null;
-    this.startAnim(now, FOCUS_ANIM_MS, this.savedPageCam ?? this.overviewCamera(), IDENTITY, () => {
+    this.startAnim(now, FOCUS_ANIM_MS, this.savedPageCam ?? this.overviewCamera(), IDENTITY, 0, () => {
       this.vectorBlock = null;
       this.keepVector = b; // vectors until the preview of the new content is ready
     });
     this.updateUi();
   }
 
-  private startAnim(now: number, dur: number, toPage: Camera, toInner: Camera, done?: () => void): void {
-    this.anim = { start: now, dur, fromPage: this.pageCam, toPage, fromInner: this.inner, toInner, done };
+  private startAnim(now: number, dur: number, toPage: Camera, toInner: Camera, toMix: number, done?: () => void): void {
+    this.anim = { start: now, dur, fromPage: this.pageCam, toPage, fromInner: this.inner, toInner, fromMix: this.mix, toMix, done };
   }
 
   private stepAnim(now: number): void {
     const a = this.anim;
     if (!a) return;
-    const raw = Math.min(1, (now - a.start) / a.dur);
-    const t = easeInOut(raw);
-    this.pageCam = lerpCamera(a.fromPage, a.toPage, t, this.W, this.H);
-    const b = this.vectorBlock;
-    this.setInner(b ? lerpCamera(a.fromInner, a.toInner, t, b.bounds.w, b.bounds.h) : a.toInner, now);
-    if (raw >= 1) {
-      this.pageCam = a.toPage;
-      this.setInner(a.toInner, now);
+    const m = focusMotion(a, now, this.W, this.H, this.vectorBlock?.bounds ?? null);
+    this.pageCam = m.page;
+    this.mix = m.mix;
+    this.setInner(m.inner, now);
+    if (m.done) {
       this.anim = null;
       a.done?.();
     }
@@ -401,13 +397,9 @@ export class App {
         }
         break;
       case 'doubleTap': {
-        const p = toWorld(this.pageCam, e);
-        if (this.focus) {
-          if (!rectContains(this.focus.bounds, p)) this.exitFocus(now);
-        } else {
-          const hit = this.session.page.hit(p);
-          if (hit) this.enterFocus(hit, now);
-        }
+        // In focus the whole work area is the canvas: double-tap does nothing (exit: button, crumb ×1).
+        const hit = this.focus ? null : this.session.page.hit(toWorld(this.pageCam, e));
+        if (hit) this.enterFocus(hit, now);
         break;
       }
     }
@@ -419,12 +411,7 @@ export class App {
     const b = this.focus;
     this.activeDirty = true;
     if (b) {
-      if (!rectContains(rectToScreen(this.pageCam, b.bounds), first)) return; // pen outside the focused canvas
-      if (b.broken) return this.refuse('Блок не прочитался и открыт только для просмотра');
-      const cam = this.canvasCam();
-      if (tools.focusTool === 'lasso') this.gesture = this.lasso.down(first, b, cam);
-      else if (tools.focusTool === 'eraser') this.gesture = new EraseGesture(this.host, b, cam, points);
-      else this.gesture = new InkGesture(this.host, b, cam, { color: tools.focusColor, widthPx: tools.focusWidth }, points);
+      this.gesture = focusPenGesture(this.host, this.lasso, tools, b, this.focusGeometry(b), points);
       return;
     }
     if (tools.pageTool === 'select') {
@@ -538,8 +525,8 @@ export class App {
 
   private drawFinished(b: CanvasObject, stroke: Stroke, cam: Camera): void {
     // Move the finished stroke to the main layer without redrawing the rest.
-    if (this.mainDirty || b !== this.focus) this.mainDirty = true;
-    else drawStrokeClipped(this.mainCtx, this.dpr, rectToScreen(this.pageCam, b.bounds), stroke, cam, b.outlines.get(stroke));
+    const g = this.focusGeometry(b);
+    if (this.mainDirty || b !== this.focus || !drawFinishedInWindow(this.mainCtx, this.dpr, g, stroke, cam, b.outlines.get(stroke))) this.mainDirty = true;
   }
 
   // ---------- rendering ----------
@@ -593,7 +580,8 @@ export class App {
         dpr: this.dpr,
         vectorObj: this.vectorBlock,
         inner: this.inner,
-        focus: this.focus,
+        mix: this.mix,
+        bars: this.bars,
         previews: this.previews,
         drag: this.focus ? null : this.select.override,
       },
@@ -608,7 +596,7 @@ export class App {
       }
     }
     if (this.focus) {
-      this.lasso.drawOverlay(ctx, this.canvasCam(), rectToScreen(this.pageCam, this.focus.bounds));
+      this.lasso.drawOverlay(ctx, this.canvasCam(), workArea(this.W, this.H, this.bars));
     } else {
       this.select.drawOverlay(ctx, this.pageCam);
       this.minimap.draw(page, this.pageCam, this.W, this.H, this.dpr);
@@ -679,7 +667,7 @@ export class App {
       if (i === 0) this.exitFocus(now); // М-8: crumb ×1 leaves focus
       else {
         this.finishAnim();
-        this.startAnim(now, CRUMB_ANIM_MS, this.pageCam, c.camera);
+        this.startAnim(now, CRUMB_ANIM_MS, this.pageCam, c.camera, this.mix);
       }
     });
   }
