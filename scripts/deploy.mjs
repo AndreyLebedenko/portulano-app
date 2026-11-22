@@ -9,6 +9,14 @@
 // Site repository: DEPLOY_REPO env or --repo=<url>; default below. The source
 // repository is never written to: in it only `git rev-parse` / `git diff --quiet`
 // run (build version, read-only).
+//
+// Safety (after deploy e4a9163 published a new JS with the previous index.html):
+//  - the build is checked first: index.html and sw.js refer only to files of the build;
+//  - the site clone has core.autocrlf=false (bytes are published exactly) and its index is
+//    rebuilt from scratch (`git rm --cached` + `git add --all`), so no stat cache decides
+//    what changed;
+//  - after the commit, HEAD is compared with the build file by file (blob hash of the exact
+//    bytes, no extra and no missing files); on any difference nothing is pushed.
 
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -53,6 +61,18 @@ function emptyExceptGit(dir) {
 function check(siteDir) {
   const must = ['index.html', '.nojekyll', 'sw.js', 'manifest.webmanifest'];
   for (const f of must) if (!fs.existsSync(path.join(siteDir, f))) throw new Error(`publish directory has no ${f}`);
+  const exists = (rel) => fs.existsSync(path.join(siteDir, ...rel.split('/')));
+  const html0 = fs.readFileSync(path.join(siteDir, 'index.html'), 'utf8');
+  const refs = [...html0.matchAll(/(?:href|src)="([^"]+)"/g)]
+    .map((m) => m[1])
+    .filter((u) => !/^[a-z]+:|^\/\/|^#/i.test(u))
+    .map((u) => u.replace(/^\.\//, '').split(/[?#]/)[0]);
+  const missingRefs = refs.filter((r) => !exists(r));
+  if (missingRefs.length) throw new Error(`index.html refers to files missing from the build: ${missingRefs.join(', ')}`);
+  const precache = /const PRECACHE = (\[[\s\S]*?\]);/.exec(fs.readFileSync(path.join(siteDir, 'sw.js'), 'utf8'));
+  if (!precache) throw new Error('sw.js has no PRECACHE list');
+  const missingPre = JSON.parse(precache[1]).filter((r) => !exists(r));
+  if (missingPre.length) throw new Error(`sw.js precaches files missing from the build: ${missingPre.join(', ')}`);
   const m = JSON.parse(fs.readFileSync(path.join(siteDir, 'manifest.webmanifest'), 'utf8'));
   for (const u of [m.start_url, m.scope, ...m.icons.map((i) => i.src)]) {
     if (/^\/|^https?:/.test(u)) throw new Error(`manifest.webmanifest has a non-relative URL: ${u}`);
@@ -61,6 +81,27 @@ function check(siteDir) {
   for (const [, u] of html.matchAll(/(?:href|src)="([^"]+)"/g)) {
     if (/^\/|^https?:/.test(u)) throw new Error(`index.html has a non-relative URL: ${u}`);
   }
+}
+
+/** HEAD of the site clone must hold exactly `files`, byte for byte. */
+function verifyHead(siteDir, files) {
+  const tree = new Map();
+  const ls = execFileSync('git', ['ls-tree', '-r', '-z', 'HEAD'], { cwd: siteDir, encoding: 'utf8' });
+  for (const e of ls.split('\0').filter(Boolean)) {
+    const tab = e.indexOf('\t');
+    tree.set(e.slice(tab + 1), e.slice(0, tab).split(' ')[2]);
+  }
+  const hashes = execFileSync('git', ['hash-object', '--no-filters', '--', ...files], { cwd: siteDir, encoding: 'utf8' })
+    .trim()
+    .split(/\r?\n/);
+  const problems = [];
+  files.forEach((f, i) => {
+    const h = tree.get(f);
+    if (!h) problems.push(`missing in the commit: ${f}`);
+    else if (h !== hashes[i]) problems.push(`differs from the build: ${f}`);
+  });
+  for (const p of tree.keys()) if (!files.includes(p)) problems.push(`not in the build: ${p}`);
+  if (problems.length) throw new Error(`the commit does not match the build, nothing was pushed:\n  ${problems.join('\n  ')}`);
 }
 
 function listFiles(dir, sub = '') {
@@ -75,10 +116,16 @@ const buildDir = path.join(work, 'build');
 console.log(`Deploy ${dryRun ? '(dry run) ' : ''}→ ${repo} (${BRANCH})\nWork directory: ${work}`);
 
 // 1. Build into the work directory (typecheck + vite build); the project's dist/ is not used.
-const npmCli = process.env.npm_execpath; // set when started through npm
-const buildArgs = ['run', 'build', '--', '--outDir', buildDir, '--emptyOutDir'];
-if (npmCli && /\.c?js$/.test(npmCli)) run(process.execPath, [npmCli, ...buildArgs], ROOT);
-else run(['npm', ...buildArgs].map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(' '), [], ROOT, { shell: true });
+//    --build-dir=<dir>: publish a ready build instead (tests of this script).
+const readyBuild = args.find((a) => a.startsWith('--build-dir='))?.slice('--build-dir='.length);
+if (readyBuild) {
+  fs.cpSync(readyBuild, buildDir, { recursive: true });
+} else {
+  const npmCli = process.env.npm_execpath; // set when started through npm
+  const buildArgs = ['run', 'build', '--', '--outDir', buildDir, '--emptyOutDir'];
+  if (npmCli && /\.c?js$/.test(npmCli)) run(process.execPath, [npmCli, ...buildArgs], ROOT);
+  else run(['npm', ...buildArgs].map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(' '), [], ROOT, { shell: true });
+}
 const version = /const SW_VERSION = "([^"]*)"/.exec(fs.readFileSync(path.join(buildDir, 'sw.js'), 'utf8'))?.[1] ?? '?';
 
 // 2. Publish directory: the site repository (or a plain directory in a dry run).
@@ -86,7 +133,8 @@ const siteDir = path.join(work, 'site');
 if (dryRun) {
   fs.mkdirSync(siteDir);
 } else {
-  git(work, 'clone', '--depth', '1', repo, siteDir);
+  // Exact bytes: no CRLF conversion in the site repository (overrides the user's core.autocrlf).
+  git(work, 'clone', '--depth', '1', '--config', 'core.autocrlf=false', '--config', 'core.safecrlf=false', repo, siteDir);
   if (!gitOk(siteDir, 'rev-parse', '--verify', 'HEAD')) git(siteDir, 'symbolic-ref', 'HEAD', `refs/heads/${BRANCH}`); // empty repository
   else if (!gitOk(siteDir, 'rev-parse', '--verify', `refs/heads/${BRANCH}`)) throw new Error(`the site repository has no branch ${BRANCH}`);
   else git(siteDir, 'checkout', BRANCH);
@@ -102,13 +150,20 @@ console.log(`\nVersion: ${version}\nFiles (${files.length}):\n${files.map((f) =>
 if (dryRun) {
   console.log(`\nDry run: nothing committed or pushed. Publish directory: ${siteDir}`);
 } else {
+  // Rebuild the index from the files themselves: nothing is decided by cached stat data.
+  git(siteDir, 'rm', '-r', '-q', '--cached', '--ignore-unmatch', '.');
   git(siteDir, 'add', '--all');
-  if (gitOk(siteDir, 'diff', '--cached', '--quiet')) {
-    console.log('\nNothing changed since the last deploy.');
-  } else {
-    git(siteDir, '-c', 'commit.gpgsign=false', 'commit', '-m', `Deploy ${version}`);
+  // Test hook (test/deploy.test.ts): simulate a file that `git add` failed to stage.
+  const unstage = process.env.DEPLOY_TEST_UNSTAGE;
+  if (unstage && gitOk(siteDir, 'rev-parse', '--verify', 'HEAD')) git(siteDir, 'reset', '-q', 'HEAD', '--', unstage);
+  const changed = !gitOk(siteDir, 'diff', '--cached', '--quiet');
+  if (changed) git(siteDir, '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', `Deploy ${version}`);
+  verifyHead(siteDir, files);
+  if (changed) {
     git(siteDir, 'push', 'origin', `HEAD:${BRANCH}`);
     console.log(`\nPublished ${version}.`);
+  } else {
+    console.log('\nNothing changed since the last deploy (the site already matches the build).');
   }
   fs.rmSync(work, { recursive: true, force: true });
 }

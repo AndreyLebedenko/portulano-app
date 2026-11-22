@@ -1,0 +1,109 @@
+// Test harness for scripts/deploy.mjs: a local bare repository in the system temp
+// directory plays the site repository. Every git write happens there (outside the
+// project); the script is always given an explicit --repo and --build-dir.
+
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const DEPLOY = path.join(ROOT, 'scripts', 'deploy.mjs');
+const TMP = fs.realpathSync(os.tmpdir());
+
+function insideTmp(p) {
+  const r = fs.realpathSync(p);
+  if (!r.startsWith(TMP + path.sep)) throw new Error(`not in the temp directory: ${r}`);
+  if (r.startsWith(ROOT)) throw new Error(`inside the project: ${r}`);
+  return r;
+}
+
+/** A fixed identity for commits; core.autocrlf=true (as on the user's machine) comes from a temp global config. */
+const GIT_ENV = {
+  GIT_AUTHOR_NAME: 'deploy-test',
+  GIT_AUTHOR_EMAIL: 'deploy-test@example.invalid',
+  GIT_COMMITTER_NAME: 'deploy-test',
+  GIT_COMMITTER_EMAIL: 'deploy-test@example.invalid',
+};
+
+export function makeWorkDir() {
+  const dir = insideTmp(fs.mkdtempSync(path.join(TMP, 'deploy-test-')));
+  // Like the user's machine (Git for Windows): core.autocrlf=true outside the repository.
+  fs.writeFileSync(path.join(dir, 'gitconfig'), '[core]\n\tautocrlf = true\n');
+  return dir;
+}
+
+export function removeWorkDir(dir) {
+  fs.rmSync(insideTmp(dir), { recursive: true, force: true });
+}
+
+export function initBareRepo(dir) {
+  const bare = path.join(insideTmp(dir), 'site.git');
+  execFileSync('git', ['init', '--bare', '--quiet', '--initial-branch=main', bare], { env: { ...process.env, ...GIT_ENV } });
+  return bare;
+}
+
+/**
+ * A fake build whose index.html refers to assets/index-<tag>.js. Different tags give
+ * index.html files of the SAME length (as Vite's 8-character hashes do).
+ * `indexRefTag` ≠ `tag` makes an inconsistent build (index.html refers to a missing JS).
+ */
+export function writeBuild(dir, tag, indexRefTag = tag, eol = '\n') {
+  const b = path.join(insideTmp(dir), `build-${tag}`);
+  fs.mkdirSync(path.join(b, 'assets'), { recursive: true });
+  fs.writeFileSync(path.join(b, 'index.html'), `<!doctype html>${eol}<link rel="manifest" href="manifest.webmanifest" />${eol}<script type="module" src="./assets/index-${indexRefTag}.js"></script>${eol}`);
+  fs.writeFileSync(path.join(b, 'assets', `index-${tag}.js`), `console.log(${JSON.stringify(tag)});\n`);
+  fs.writeFileSync(path.join(b, 'sw.js'), `const SW_VERSION = "${tag}";\nconst PRECACHE = ["assets/index-${tag}.js","index.html","manifest.webmanifest","icon.png"];\n`);
+  fs.writeFileSync(path.join(b, 'manifest.webmanifest'), JSON.stringify({ start_url: './', scope: './', icons: [{ src: 'icon.png' }] }));
+  fs.writeFileSync(path.join(b, 'icon.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+  return b;
+}
+
+/** Runs the deploy script against the bare repository; returns { ok, output }. */
+export function runDeploy(bare, buildDir, extraEnv = {}) {
+  insideTmp(bare);
+  insideTmp(buildDir);
+  const env = { ...process.env, ...GIT_ENV, GIT_CONFIG_GLOBAL: path.join(path.dirname(bare), 'gitconfig'), ...extraEnv };
+  delete env.npm_config_dry_run;
+  delete env.DEPLOY_REPO;
+  try {
+    const output = execFileSync(process.execPath, [DEPLOY, `--repo=${bare}`, `--build-dir=${buildDir}`], {
+      env,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    return { ok: true, output };
+  } catch (e) {
+    return { ok: false, output: `${e.stdout ?? ''}${e.stderr ?? ''}` };
+  }
+}
+
+/** Files of `main` in the bare repository: path → content (exact bytes as utf8/latin1-safe Buffer). */
+export function repoFiles(bare) {
+  insideTmp(bare);
+  const names = execFileSync('git', ['--git-dir', bare, 'ls-tree', '-r', '--name-only', '-z', 'main'], { encoding: 'utf8' })
+    .split('\0')
+    .filter(Boolean);
+  const out = {};
+  for (const n of names) out[n] = execFileSync('git', ['--git-dir', bare, 'show', `main:${n}`]).toString('utf8');
+  return out;
+}
+
+export function commitCount(bare) {
+  return Number(execFileSync('git', ['--git-dir', insideTmp(bare), 'rev-list', '--count', 'main'], { encoding: 'utf8' }).trim());
+}
+
+/** Build directory files: path → content. */
+export function buildFiles(buildDir) {
+  const out = {};
+  const walk = (sub) => {
+    for (const e of fs.readdirSync(path.join(buildDir, sub), { withFileTypes: true })) {
+      const rel = sub ? `${sub}/${e.name}` : e.name;
+      if (e.isDirectory()) walk(rel);
+      else out[rel] = fs.readFileSync(path.join(buildDir, rel)).toString('utf8');
+    }
+  };
+  walk('');
+  return out;
+}

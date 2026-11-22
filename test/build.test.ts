@@ -44,6 +44,13 @@ describe('production build', () => {
     expect(swPrecache().some((f) => /^assets\/.+\.css$/.test(f))).toBe(true);
   });
 
+  it('every local file index.html refers to is precached (the shell is consistent)', () => {
+    const html = readText(`${out}/index.html`);
+    const refs = [...html.matchAll(/(?:href|src)="([^"]+)"/g)].map((m) => m[1]!.replace(/^\.\//, ''));
+    expect(refs.length).toBeGreaterThan(3);
+    for (const r of refs) expect(swPrecache(), r).toContain(r);
+  });
+
   it('sw.js carries the build version and the template', () => {
     const src = readText(`${out}/${SW_FILE}`);
     expect(src).toMatch(/^const SW_VERSION = ".+";/);

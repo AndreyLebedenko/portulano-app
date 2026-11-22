@@ -16,11 +16,25 @@ import {
 
 const SCOPE = 'https://example.github.io/portulano-site/';
 const PRECACHE = ['assets/index-abc.js', 'assets/index-def.css', 'icon-192.png', 'index.html', 'manifest.webmanifest'];
+/** index.html of a build: refers (relative, as Vite writes it) to the files of the same build. */
+const indexHtml = (js: string) =>
+  `<!doctype html><link rel="manifest" href="manifest.webmanifest" /><link rel="icon" href="icon-192.png" />` +
+  `<script type="module" crossorigin src="./${js}"></script><link rel="stylesheet" crossorigin href="./assets/index-def.css">` +
+  `<a href="https://other.example/page">external links are not shell files</a>`;
+const GOOD_INDEX = indexHtml('assets/index-abc.js');
 
 type Listener = (e: unknown) => void;
 
 class FakeCaches {
   readonly stores = new Map<string, Map<string, Response>>();
+  /** `site`: bodies the "server" returns for addAll, by path in the scope; default "body of <url>". */
+  constructor(readonly site: Record<string, string> = { 'index.html': GOOD_INDEX }) {}
+  /** Puts a shell of an older version straight into the cache. */
+  seed(name: string, files: Record<string, string>) {
+    const store = new Map<string, Response>();
+    for (const [p, body] of Object.entries(files)) store.set(SCOPE + p, new Response(body));
+    this.stores.set(name, store);
+  }
   async open(name: string) {
     let s = this.stores.get(name);
     if (!s) this.stores.set(name, (s = new Map()));
@@ -28,7 +42,13 @@ class FakeCaches {
     return {
       addAll: async (reqs: Request[]) => {
         // Like a dev/static server: responses vary by Origin.
-        for (const r of reqs) store.set(r.url, new Response(`body of ${r.url}`, { headers: { Vary: 'Origin' } }));
+        for (const r of reqs) {
+          const body = this.site[r.url.slice(SCOPE.length)] ?? `body of ${r.url}`;
+          store.set(r.url, new Response(body, { headers: { Vary: 'Origin' } }));
+        }
+      },
+      put: async (req: Request | string, res: Response) => {
+        store.set(typeof req === 'string' ? req : req.url, res);
       },
       match: async (req: Request | string, opts?: { ignoreSearch?: boolean; ignoreVary?: boolean }) => {
         let url = typeof req === 'string' ? req : req.url;
@@ -44,6 +64,10 @@ class FakeCaches {
   async keys() {
     return [...this.stores.keys()];
   }
+  /** Shell caches only (not the worker's meta cache). */
+  shells() {
+    return [...this.stores.keys()].filter((k) => k.startsWith('whiteboard-shell-')).sort();
+  }
   async delete(name: string) {
     return this.stores.delete(name);
   }
@@ -51,10 +75,13 @@ class FakeCaches {
 
 function runSw(version: string, caches = new FakeCaches(), net: (r: Request) => Promise<Response> = () => Promise.reject(new TypeError('offline'))) {
   const listeners = new Map<string, Listener>();
+  // navigate() of a real WindowClient settles only after the navigation, whose fetch waits
+  // for the activation: a worker that awaits it inside activate deadlocks. Here it never settles.
+  const windows = [{ url: SCOPE, navigate: vi.fn(() => new Promise<void>(() => undefined)) }];
   const self = {
     registration: { scope: SCOPE },
     location: { origin: new URL(SCOPE).origin },
-    clients: { claim: vi.fn(async () => undefined) },
+    clients: { claim: vi.fn(async () => undefined), matchAll: vi.fn(async () => windows) },
     skipWaiting: vi.fn(async () => undefined),
     addEventListener: (type: string, fn: Listener) => listeners.set(type, fn),
   };
@@ -75,14 +102,14 @@ function runSw(version: string, caches = new FakeCaches(), net: (r: Request) => 
     await Promise.all(waits);
     return response;
   }
-  return { self, caches, dispatch };
+  return { self, caches, dispatch, windows };
 }
 
 describe('service worker (src/sw/sw.js)', () => {
   it('install precaches the whole list for this version and does NOT skip waiting', async () => {
     const sw = runSw('v2');
     await sw.dispatch('install');
-    expect([...sw.caches.stores.keys()]).toEqual(['whiteboard-shell-v2']);
+    expect(sw.caches.shells()).toEqual(['whiteboard-shell-v2']);
     expect([...sw.caches.stores.get('whiteboard-shell-v2')!.keys()].sort()).toEqual(PRECACHE.map((p) => SCOPE + p).sort());
     expect(sw.self.skipWaiting).not.toHaveBeenCalled();
   });
@@ -102,7 +129,7 @@ describe('service worker (src/sw/sw.js)', () => {
     const sw = runSw('v2', caches);
     await sw.dispatch('install');
     await sw.dispatch('activate');
-    expect([...caches.stores.keys()].sort()).toEqual(['unrelated-cache', 'whiteboard-shell-v2']);
+    expect([...caches.stores.keys()].filter((k) => k !== 'whiteboard-sw-meta').sort()).toEqual(['unrelated-cache', 'whiteboard-shell-v2']);
     expect(sw.self.clients.claim).toHaveBeenCalledOnce();
   });
 
@@ -112,7 +139,7 @@ describe('service worker (src/sw/sw.js)', () => {
     const nav = new Request(SCOPE + 'some/deep/path?x=1');
     Object.defineProperty(nav, 'mode', { value: 'navigate' });
     const page = (await sw.dispatch('fetch', { request: nav })) as Response;
-    expect(await page.text()).toBe(`body of ${SCOPE}index.html`);
+    expect(await page.text()).toBe(GOOD_INDEX);
     // A module script (crossorigin) carries an Origin header.
     const js = (await sw.dispatch('fetch', { request: new Request(SCOPE + 'assets/index-abc.js', { headers: { Origin: new URL(SCOPE).origin } }) })) as Response;
     expect(await js.text()).toBe(`body of ${SCOPE}assets/index-abc.js`);
@@ -124,6 +151,95 @@ describe('service worker (src/sw/sw.js)', () => {
     expect(await sw.dispatch('fetch', { request: new Request('https://other.example/x.js') })).toBeUndefined();
     expect(await sw.dispatch('fetch', { request: new Request('https://example.github.io/other-site/x.js') })).toBeUndefined();
     expect(await sw.dispatch('fetch', { request: new Request(SCOPE + 'index.html', { method: 'POST' }) })).toBeUndefined();
+  });
+
+  it('install refuses a build whose index.html refers to a file it does not contain; the old version stays', async () => {
+    const caches = new FakeCaches({ 'index.html': indexHtml('assets/index-OLD.js') });
+    caches.seed('whiteboard-shell-v1', { 'index.html': GOOD_INDEX, 'assets/index-abc.js': 'js', 'assets/index-def.css': 'css', 'icon-192.png': 'png', 'manifest.webmanifest': '{}' });
+    const sw = runSw('v2', caches);
+    await expect(sw.dispatch('install')).rejects.toThrow(/inconsistent shell v2: index.html refers to missing .*assets\/index-OLD\.js/);
+    expect(caches.shells()).toEqual(['whiteboard-shell-v1']); // the new cache is gone, the old one untouched
+    expect(sw.self.skipWaiting).not.toHaveBeenCalled();
+  });
+
+  it('install refuses a build without index.html in its cache', async () => {
+    const caches = new FakeCaches();
+    const sw = runSw('v2', caches);
+    // the fake server answers, but index.html is then dropped as if the cache lost it
+    const open = caches.open.bind(caches);
+    caches.open = async (name: string) => {
+      const c = await open(name);
+      const addAll = c.addAll;
+      c.addAll = async (reqs: Request[]) => {
+        await addAll(reqs);
+        caches.stores.get(name)!.delete(SCOPE + 'index.html');
+      };
+      return c;
+    };
+    await expect(sw.dispatch('install')).rejects.toThrow(/inconsistent shell/);
+  });
+
+  it('an older shell that cannot start (its index.html refers to a missing JS) is replaced at once and its windows reloaded', async () => {
+    const caches = new FakeCaches();
+    // e4a9163: index.html of the previous build + the new JS
+    caches.seed('whiteboard-shell-v1', { 'index.html': indexHtml('assets/index-PREV.js'), 'assets/index-NEW.js': 'js', 'assets/index-def.css': 'css', 'icon-192.png': 'png', 'manifest.webmanifest': '{}' });
+    const sw = runSw('v2', caches);
+    await sw.dispatch('install');
+    expect(sw.self.skipWaiting).toHaveBeenCalledOnce();
+    await sw.dispatch('activate');
+    expect(caches.shells()).toEqual(['whiteboard-shell-v2']);
+    expect(sw.windows[0]!.navigate).toHaveBeenCalledWith(SCOPE);
+  });
+
+  it('a leftover unusable cache that is not the active one (interrupted install) changes nothing', async () => {
+    const caches = new FakeCaches();
+    // v1 activated by this worker code: the active cache is recorded
+    const first = runSw('v1');
+    await first.dispatch('install');
+    await first.dispatch('activate');
+    caches.stores.clear();
+    caches.seed('whiteboard-shell-v0-partial', {}); // empty leftover, listed first
+    for (const [k, v] of first.caches.stores) caches.stores.set(k, v);
+    const sw = runSw('v2', caches);
+    await sw.dispatch('install');
+    expect(sw.self.skipWaiting).not.toHaveBeenCalled();
+    await sw.dispatch('activate');
+    expect(sw.windows[0]!.navigate).not.toHaveBeenCalled();
+  });
+
+  it('activation records the active cache; the next version checks exactly that one', async () => {
+    const caches = new FakeCaches();
+    const sw = runSw('v2', caches);
+    await sw.dispatch('install');
+    await sw.dispatch('activate');
+    const meta = await (await caches.open('whiteboard-sw-meta')).match(SCOPE + '__active-shell-cache');
+    expect(await meta!.text()).toBe('whiteboard-shell-v2');
+  });
+
+  it('a usable older shell is NOT replaced: the new version waits, no window is reloaded', async () => {
+    const caches = new FakeCaches();
+    caches.seed('whiteboard-shell-v1', { 'index.html': indexHtml('assets/index-v1.js'), 'assets/index-v1.js': 'js', 'assets/index-def.css': 'css', 'icon-192.png': 'png', 'manifest.webmanifest': '{}' });
+    const sw = runSw('v2', caches);
+    await sw.dispatch('install');
+    expect(sw.self.skipWaiting).not.toHaveBeenCalled();
+    await sw.dispatch('activate'); // later, at the next launch
+    expect(sw.windows[0]!.navigate).not.toHaveBeenCalled();
+  });
+
+  it('navigation: an unusable cached shell is not served while online; offline it is the last resort', async () => {
+    let online = true;
+    const caches = new FakeCaches();
+    const sw = runSw('v2', caches, async () => (online ? new Response('index from network') : Promise.reject(new TypeError('offline'))));
+    await sw.dispatch('install');
+    caches.stores.get('whiteboard-shell-v2')!.delete(SCOPE + 'assets/index-abc.js');
+    const nav = () => {
+      const r = new Request(SCOPE);
+      Object.defineProperty(r, 'mode', { value: 'navigate' });
+      return r;
+    };
+    expect(await ((await sw.dispatch('fetch', { request: nav() })) as Response).text()).toBe('index from network');
+    online = false;
+    expect(await ((await sw.dispatch('fetch', { request: nav() })) as Response).text()).toBe(GOOD_INDEX);
   });
 
   it('a file not in the cache goes to the network', async () => {
