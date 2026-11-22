@@ -40,12 +40,19 @@ export async function renderThumb(page: Page, maxSide = THUMB_MAX_SIDE): Promise
     const h = o.bounds.h * scale;
     ctx.fillStyle = CANVAS_BG;
     ctx.fillRect(x, y, w, h);
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(x, y, w, h);
-    ctx.clip();
-    drawPolylines(ctx, o.strokes, { x, y, scale });
-    ctx.restore();
+    if (o.kind === 'text') {
+      // Words at their laid-out places (a long word may run past the right edge).
+      o.forEachWord((it, wx, base) => {
+        if (it.type === 'ink') drawPolylines(ctx, it.strokes, { x: (wx - b.x) * scale, y: (base - b.y) * scale, scale });
+      });
+    } else {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x, y, w, h);
+      ctx.clip();
+      drawPolylines(ctx, o.strokes, { x, y, scale });
+      ctx.restore();
+    }
     ctx.strokeStyle = FRAME_COLOR;
     ctx.lineWidth = 1;
     ctx.strokeRect(x, y, w, h);

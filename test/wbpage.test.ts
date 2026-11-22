@@ -50,8 +50,8 @@ describe('.wbpage writer', () => {
     const files = await readZip(writeWbpage(page.toStored(), THUMB));
     expect([...files.keys()]).toEqual([MANIFEST_FILE, 'annotations.ink', 'objects/obj-0.ink', 'objects/obj-1.ink', 'objects/obj-2.ink', THUMB_FILE]);
     expect(JSON.parse(dec.decode(files.get(MANIFEST_FILE)))).toEqual(page.toManifest());
-    expect(files.get('objects/obj-0.ink')).toEqual(page.objects[0]!.encode());
-    expect(files.get('objects/obj-2.ink')).toEqual(page.objects[2]!.encode());
+    expect(files.get('objects/obj-0.ink')).toEqual(page.canvas('obj-0')!.encode());
+    expect(files.get('objects/obj-2.ink')).toEqual(page.canvas('obj-2')!.encode());
     expect(files.get('annotations.ink')).toEqual(page.annotations.encode());
     expect(files.get(THUMB_FILE)).toEqual(THUMB);
   });
@@ -83,13 +83,13 @@ describe('.wbpage export → import → export', () => {
     const { page } = await reimport(writeWbpage(src.toStored()));
     expect(page.pageId).toBe('page-1');
     expect(page.toManifest()).toEqual(src.toManifest());
-    const dead = page.find('obj-2')!;
+    const dead = page.canvas('obj-2')!;
     expect(dead.deleted).toBe(true);
     expect(dead.deletedAt).toBe(src.find('obj-2')!.deletedAt);
     expect(dead.strokes).toHaveLength(1); // its content is kept
     expect(page.live.map((o) => o.id)).toEqual(['obj-0', 'obj-1']);
-    expect(page.find('obj-0')!.strokes).toHaveLength(2);
-    expect(page.find('obj-0')!.encode()).toEqual(src.find('obj-0')!.encode());
+    expect(page.canvas('obj-0')!.strokes).toHaveLength(2);
+    expect(page.canvas('obj-0')!.encode()).toEqual(src.canvas('obj-0')!.encode());
     expect(page.annotations.strokes).toHaveLength(1);
   });
 
@@ -99,7 +99,7 @@ describe('.wbpage export → import → export', () => {
     stored.inks.set('obj-0', garbage);
     const first = writeWbpage(stored);
     const r = await reimport(first);
-    const o = r.page.find('obj-0')!;
+    const o = r.page.canvas('obj-0')!;
     expect(o.broken).toBeTruthy();
     expect(r.errors.some((e) => e.includes('obj-0'))).toBe(true);
     expect(r.page.find('obj-1')!.broken).toBeUndefined();
@@ -134,7 +134,7 @@ describe('.wbpage reader: compatibility', () => {
     const errors: string[] = [];
     const page = Page.fromStored(s, errors);
     expect(errors).toEqual([]);
-    const live = page.find(DEFLATE_FIXTURE.liveId)!;
+    const live = page.canvas(DEFLATE_FIXTURE.liveId)!;
     expect(live.strokes[0]!.points.map((p) => [p.x, p.y])).toEqual([
       [10, 20],
       [10.5, 20],

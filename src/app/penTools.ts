@@ -11,7 +11,7 @@ import { bboxToRect } from '../model/annotations';
 import type { CanvasObject } from '../model/canvasObject';
 import { strokesEdit } from '../model/edits';
 import type { Command, StrokeLayer } from '../model/history';
-import { ANNOTATIONS_KEY, type Page } from '../model/page';
+import { ANNOTATIONS_KEY, type Block, type Page } from '../model/page';
 import { toScreen, toWorld, type Camera, type Vec } from '../view/camera';
 import { drawLiveStroke, strokeBounds } from './render';
 import { ERASER_RADIUS_PX } from './scene';
@@ -21,10 +21,10 @@ export interface PenHost {
   readonly page: Page;
   readonly pageCam: Camera;
   /**
-   * Records an applied edit as one undo step of the canvas `scope` (or of the
+   * Records an applied edit as one undo step of the block `scope` (or of the
    * page) and saves it; redraws the page unless `redraw` is false.
    */
-  record(cmd: Command | null, scope?: CanvasObject, redraw?: boolean): void;
+  record(cmd: Command | null, scope?: Block, redraw?: boolean): void;
   /** Content changed during a gesture (live eraser, drag): save and redraw, no history step yet. */
   changed(target: string): void;
   /** Draws a just-finished stroke of the focused block straight onto the main layer when possible. */

@@ -1,12 +1,15 @@
 // Page-scope edits as undoable commands (Р-6.10, М-4, М-6): create, delete, move
-// and resize a block. Each function applies the edit to the model and returns the
-// command to record (null when nothing changed).
+// and resize a block; and the text-block edit of its flow (Р-5.4: a word appended).
+// Each function applies the edit to the model and returns the command to record
+// (null when nothing changed or the edit was refused).
 
 import { translateStroke, type Stroke } from '../ink/stroke';
 import type { Rect } from '../view/camera';
 import type { CanvasObject } from './canvasObject';
 import { StrokesEdit, type Command, type History, type StrokeLayer } from './history';
-import type { Page } from './page';
+import type { Block, Page } from './page';
+import { LINE_HEIGHT, NEW_TEXT_W, type FlowItem, type InkGlyph } from './textFlow';
+import type { TextObject } from './textObject';
 
 const sameRect = (a: Rect, b: Rect) => a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
 
@@ -29,14 +32,24 @@ export function createBlock(page: Page, rect: Rect): { obj: CanvasObject; cmd: C
   };
 }
 
+/** New empty text block (one line, NEW_TEXT_W wide) centred at `c`; null when it would push the page past the ceiling. */
+export function createText(page: Page, c: { x: number; y: number }): { obj: TextObject; cmd: Command } | null {
+  const obj = page.addText({ x: c.x - NEW_TEXT_W / 2, y: c.y - LINE_HEIGHT / 2 });
+  if (!obj) return null;
+  return {
+    obj,
+    cmd: { target: obj.id, undo: () => page.deleteObject(obj), redo: () => page.restoreObject(obj) },
+  };
+}
+
 /** Deletion = deletedAt tombstone; undo clears it. */
-export function deleteBlock(page: Page, obj: CanvasObject): Command {
+export function deleteBlock(page: Page, obj: Block): Command {
   page.deleteObject(obj);
   return { target: obj.id, undo: () => page.restoreObject(obj), redo: () => page.deleteObject(obj) };
 }
 
 /** Moves the block (content and contentHash unchanged). */
-export function moveBlock(obj: CanvasObject, to: Rect): Command | null {
+export function moveBlock(obj: Block, to: Rect): Command | null {
   const from = { ...obj.bounds };
   if (sameRect(from, to)) return null;
   obj.setBounds(to);
@@ -109,9 +122,10 @@ function shiftContent(obj: CanvasObject, f: (s: Stroke) => Stroke, dx: number, d
  * of the block follows. Null when the rectangle did not change. A read-only
  * (undecodable) block cannot be resized at its left/top edge — the caller checks.
  */
-export function resizeBlock(obj: CanvasObject, to: Rect, history: CanvasHistoryOf = () => undefined): Command | null {
+export function resizeBlock(obj: Block, to: Rect, history: CanvasHistoryOf = () => undefined): Command | null {
   const from = { ...obj.bounds };
   if (sameRect(from, to)) return null;
+  if (obj.kind === 'text') return moveBlock(obj, to); // the flow is relative to the block: nothing to shift
   const dx = from.x - to.x;
   const dy = from.y - to.y;
   const shifts = dx !== 0 || dy !== 0;
@@ -130,6 +144,41 @@ export function resizeBlock(obj: CanvasObject, to: Rect, history: CanvasHistoryO
 }
 
 /** Does resizing `obj` to `to` need its content shifted (left/top edge moved)? */
-export function resizeShiftsContent(obj: CanvasObject, to: Rect): boolean {
-  return obj.bounds.x !== to.x || obj.bounds.y !== to.y;
+export function resizeShiftsContent(obj: Block, to: Rect): boolean {
+  return obj.kind === 'canvas' && (obj.bounds.x !== to.x || obj.bounds.y !== to.y);
+}
+
+/** Text-block flow edit: undo restores the exact item list before, redo the one after. */
+export class FlowEdit implements Command {
+  constructor(
+    readonly obj: TextObject,
+    private readonly before: readonly FlowItem[],
+    private readonly after: readonly FlowItem[],
+  ) {}
+
+  get target(): string {
+    return this.obj.id;
+  }
+
+  undo(): void {
+    this.obj.setItems(this.before);
+  }
+
+  redo(): void {
+    this.obj.setItems(this.after);
+  }
+}
+
+/**
+ * Appends a word to the end of the flow (step 3.1: no cursor yet). Null when the
+ * grown block would push the page past the ceiling: the word is not inserted.
+ */
+export function appendWord(page: Page, obj: TextObject, glyph: InkGlyph): FlowEdit | null {
+  if (obj.broken) return null;
+  const before = obj.items;
+  const after = [...before, glyph];
+  const b = obj.bounds;
+  if (!page.canPlace({ ...b, h: obj.heightFor(b.w, after) })) return null;
+  obj.setItems(after);
+  return new FlowEdit(obj, before, after);
 }

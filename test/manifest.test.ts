@@ -72,11 +72,16 @@ describe('manifest (de)serialization (Р-6.5, Р-2.1)', () => {
     expect(() => parseManifest('[]')).toThrow();
   });
 
-  it('kinds text and link are reserved: accepted by the manifest parser', () => {
+  it('kind text needs flowRef (step 3.1); link is reserved: accepted by the manifest parser', () => {
     const m = JSON.parse(serializeManifest(samplePage().toManifest())) as PageManifest;
     m.objects[0]!.kind = 'text';
     m.objects[1]!.kind = 'link';
-    expect(parseManifest(JSON.stringify(m)).objects.map((o) => o.kind)).toEqual(['text', 'link']);
+    expect(() => parseManifest(JSON.stringify(m))).toThrow(/flowRef/);
+    m.objects[0]!.flowRef = 'objects/obj-0.flow.json';
+    const back = parseManifest(JSON.stringify(m));
+    expect(back.objects.map((o) => o.kind)).toEqual(['text', 'link']);
+    expect(back.objects[0]!.flowRef).toBe('objects/obj-0.flow.json');
+    expect('flowRef' in back.objects[1]!).toBe(false); // ignored for other kinds
   });
 });
 
@@ -89,7 +94,7 @@ describe('Page stored form', () => {
     expect(back.toManifest()).toEqual(p.toManifest());
     expect(back.live.map((o) => o.id)).toEqual(['obj-0']);
     expect(back.find('obj-1')!.deletedAt).toBe(1234);
-    expect(back.find('obj-1')!.strokes).toEqual([stroke(2)]);
+    expect(back.canvas('obj-1')!.strokes).toEqual([stroke(2)]);
     expect(back.annotations.strokes).toEqual([stroke(900)]);
   });
 
@@ -108,8 +113,8 @@ describe('Page stored form', () => {
     const stored = samplePage().toStored();
     stored.inks.delete('obj-0');
     const back = Page.fromStored(stored);
-    expect(back.find('obj-0')!.strokes).toEqual([]);
-    expect(decodeInk(back.find('obj-0')!.encode())).toEqual([]);
-    expect(back.find('obj-0')!.encode()).toEqual(encodeInk([]));
+    expect(back.canvas('obj-0')!.strokes).toEqual([]);
+    expect(decodeInk(back.canvas('obj-0')!.encode())).toEqual([]);
+    expect(back.canvas('obj-0')!.encode()).toEqual(encodeInk([]));
   });
 });

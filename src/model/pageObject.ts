@@ -1,6 +1,6 @@
 // Single object interface (Р-6.5, М-5). Index, rendering and serialization work
-// through it and do not know concrete kinds. Only 'canvas' is implemented;
-// 'text' and 'link' are reserved (link — version 1.0 reserve).
+// through it and do not know concrete kinds. 'canvas' and 'text' are implemented;
+// 'link' is reserved (version 1.0 reserve).
 
 import type { Camera, Rect, Vec } from '../view/camera';
 
@@ -21,12 +21,16 @@ export interface ObjectRecord {
   contentHash: string;
   /** Path of the content file inside .wbpage, e.g. objects/<id>.ink. */
   inkRef: string;
+  /** Text block only: path of its flow file, e.g. objects/<id>.flow.json. */
+  flowRef?: string;
 }
 
 export interface SerializedObject {
   record: ObjectRecord;
-  /** Encoded content (.ink for canvas). */
+  /** Encoded content (.ink: strokes of a canvas, strokes of the words of a text block). */
   ink: Uint8Array;
+  /** Text block only: its flow file. */
+  flow?: Uint8Array;
 }
 
 /** Contribution to the page index (Р-7.1). Canvas has none until recognition. */

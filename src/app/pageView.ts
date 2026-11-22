@@ -1,12 +1,15 @@
 // One frame of the page outside the active-stroke layer: background, grid, page
 // bounds, objects with their LOD (vector / preview / placeholder), annotations and
-// the focus layer (focusView.ts). Fully in focus the page is not drawn, only the
-// focus layer. Preview requests for visible and nearby blocks are issued here.
+// the focus layer (focusView.ts for a canvas, textFocusView.ts for a text block).
+// Fully in canvas focus the page is not drawn, only the focus layer; in text focus
+// the page stays, dimmed around the block. Preview requests for visible and nearby
+// canvas blocks are issued here; text blocks are always drawn from vectors.
 
-import { CANVAS_BG, FRAME_COLOR, type CanvasObject } from '../model/canvasObject';
+import { CANVAS_BG, FRAME_COLOR } from '../model/canvasObject';
 import { drawFocusLayer, focusGeometry } from './focusView';
+import { drawTextFocusLayer } from './textFocusView';
 import type { Insets } from '../view/layout';
-import type { Page } from '../model/page';
+import type { Block, Page } from '../model/page';
 import type { RenderLod } from '../model/pageObject';
 import { PAGE_SCALE, fitRect, toScreen, toWorld, visibleWorld, type Camera, type Rect } from '../view/camera';
 import { unionRects } from '../model/growth';
@@ -25,7 +28,7 @@ export interface PageFrame {
   H: number;
   dpr: number;
   /** Focused block (also during the exit animation), drawn as vectors with `inner`. */
-  vectorObj: CanvasObject | null;
+  vectorObj: Block | null;
   inner: Camera;
   /**
    * Opacity of the focus layer of `vectorObj` (0 on the page, 1 in focus, between
@@ -41,20 +44,20 @@ export interface PageFrame {
 
 export interface PageFrameResult {
   /** Objects drawn as vectors this frame (their outline caches must be kept). */
-  vectorDrawn: Set<CanvasObject>;
+  vectorDrawn: Set<Block>;
   /** Strokes drawn for the vector (focused) block. */
   focusStrokes: number;
   annotationStrokes: number;
 }
 
-export function renderPage(ctx: CanvasRenderingContext2D, f: PageFrame, keepVector: CanvasObject | null): PageFrameResult {
+export function renderPage(ctx: CanvasRenderingContext2D, f: PageFrame, keepVector: Block | null): PageFrameResult {
   const { page, pageCam, W, H } = f;
   const clip: Rect = { x: 0, y: 0, w: W, h: H };
   ctx.fillStyle = '#e9ecf1';
   ctx.fillRect(0, 0, W, H);
   const fb = f.mix > 0 ? f.vectorObj : null;
   const geom = fb && focusGeometry(pageCam, fb.bounds, f.inner, W, H, f.bars);
-  if (fb && geom && f.mix >= 1) {
+  if (fb?.kind === 'canvas' && geom && f.mix >= 1) {
     // Fully in focus: only the canvas over the work area, the page around is not drawn.
     const n = drawFocusLayer(ctx, fb, geom, 1);
     return { vectorDrawn: new Set([fb]), focusStrokes: n, annotationStrokes: 0 };
@@ -78,7 +81,7 @@ export function renderPage(ctx: CanvasRenderingContext2D, f: PageFrame, keepVect
     if (obj === f.vectorObj) {
       lod.mode = 'vector';
       lod.inner = f.inner;
-    } else if (obj.strokes.length === 0) {
+    } else if (obj.kind === 'text' || obj.strokes.length === 0) {
       lod.mode = 'vector'; // nothing to draw but the background
     } else {
       const choice = chooseLod(obj.bounds, screenDensity);
@@ -128,7 +131,8 @@ export function renderPage(ctx: CanvasRenderingContext2D, f: PageFrame, keepVect
       result.focusStrokes = fb.render(ctx, focusLod);
       result.vectorDrawn.add(fb);
     }
-    result.focusStrokes += drawFocusLayer(ctx, fb, geom, f.mix);
+    if (fb.kind === 'canvas') result.focusStrokes += drawFocusLayer(ctx, fb, geom, f.mix);
+    else drawTextFocusLayer(ctx, geom, f.mix);
   }
   return result;
 }
@@ -138,6 +142,10 @@ export function renderPage(ctx: CanvasRenderingContext2D, f: PageFrame, keepVect
  * offset (zero for a resize: the drawing stays in place on the page) and clipped to it.
  */
 function drawDragged(ctx: CanvasRenderingContext2D, d: DragOverride, lod: RenderLod, pageCam: Camera): void {
+  if (d.obj.kind === 'text') {
+    d.obj.renderAt(ctx, pageCam, lod.clip, d.rect); // re-laid-out for the dragged width
+    return;
+  }
   const r = rectToScreen(pageCam, d.rect);
   ctx.save();
   ctx.fillStyle = CANVAS_BG;

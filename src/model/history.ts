@@ -1,7 +1,8 @@
 // Undo/redo (Р-6.10, М-6). History lives in session memory only and is never
-// saved. Two scopes: the page (blocks and annotations) and every canvas (its
-// strokes, edited in focus). An action is recorded AFTER it was applied to the
-// model; undo/redo are ordinary model edits (updatedAt, contentHash, saving).
+// saved. Scopes: the page (blocks and annotations), every canvas (its strokes,
+// edited in focus) and every text block (its flow, edited in focus). An action is
+// recorded AFTER it was applied to the model; undo/redo are ordinary model edits
+// (updatedAt, contentHash, saving).
 
 import type { Stroke } from '../ink/stroke';
 
@@ -102,10 +103,11 @@ export class StrokesEdit implements Command {
   }
 }
 
-/** Page history plus one history per canvas. */
+/** Page history plus one history per canvas and per text block. */
 export class Histories {
   readonly page = new History();
   private readonly canvases = new Map<string, History<StrokesEdit>>();
+  private readonly texts = new Map<string, History>();
 
   constructor(private readonly depth = HISTORY_DEPTH) {}
 
@@ -123,8 +125,25 @@ export class Histories {
     return this.canvases.get(id);
   }
 
+  /** History of a block in focus: its canvas history or its text history (created on demand). */
+  of(block: { id: string; kind: string }): History {
+    if (block.kind !== 'text') return this.canvas(block.id);
+    let h = this.texts.get(block.id);
+    if (!h) {
+      h = new History(this.depth);
+      this.texts.set(block.id, h);
+    }
+    return h;
+  }
+
+  /** Existing history of a block (no creation). */
+  peek(block: { id: string; kind: string }): History | undefined {
+    return block.kind === 'text' ? this.texts.get(block.id) : this.canvases.get(block.id);
+  }
+
   clear(): void {
     this.page.clear();
     this.canvases.clear();
+    this.texts.clear();
   }
 }

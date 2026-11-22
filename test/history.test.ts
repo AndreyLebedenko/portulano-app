@@ -7,7 +7,7 @@ import { CanvasObject } from '../src/model/canvasObject';
 import { createBlock, deleteBlock, moveBlock, resizeBlock, strokesEdit } from '../src/model/edits';
 import { fnv1a64 } from '../src/model/hash';
 import { HISTORY_DEPTH, Histories, History, type Command } from '../src/model/history';
-import { ANNOTATIONS_KEY, Page } from '../src/model/page';
+import { ANNOTATIONS_KEY, Page, type Block } from '../src/model/page';
 import { EraseGesture, InkGesture, type PenHost } from '../src/app/penTools';
 import { SelectTool, type SelectHost } from '../src/app/selectTool';
 import { LassoTool } from '../src/app/lassoTool';
@@ -32,7 +32,7 @@ function setup() {
 }
 
 /** What the invariant compares: content hash and bounds of a block / the annotation layer. */
-const snapObj = (o: CanvasObject) => ({ hash: o.contentHash, bounds: { ...o.bounds }, deleted: o.deleted });
+const snapObj = (o: Block) => ({ hash: o.contentHash, bounds: { ...o.bounds }, deleted: o.deleted });
 const snapAnn = (l: AnnotationLayer) => ({ hash: fnv1a64(l.encode()), bounds: l.bounds && { ...l.bounds } });
 
 /** Applies `act` (returns the command), then checks undo → state before, redo → state after. */
@@ -274,7 +274,7 @@ describe('resize and the canvas history of the block', () => {
 
 const pt = (x: number, y: number): InputPoint => ({ x, y, pressure: 0.5, t: 0, pointerType: 'pen' });
 
-function fakeHost(page: Page, log: { cmd: Command; scope?: CanvasObject }[]): SelectHost {
+function fakeHost(page: Page, log: { cmd: Command; scope?: Block }[]): SelectHost {
   const host: PenHost = {
     page,
     pageCam: { x: 0, y: 0, scale: 1 },
@@ -309,7 +309,7 @@ describe('gestures record one history step per touch', () => {
 
   it('a pen stroke in a canvas is one step of that canvas', () => {
     const { page, a } = setup();
-    const log: { cmd: Command; scope?: CanvasObject }[] = [];
+    const log: { cmd: Command; scope?: Block }[] = [];
     const host = fakeHost(page, log);
     const g = new InkGesture(host, a, { x: 100, y: 100, scale: 1 }, { color: 0x000000ff, widthPx: 2 }, [pt(150, 150)]);
     for (let i = 1; i < 20; i++) g.move([pt(150 + i, 150 + i)], []);
@@ -362,7 +362,7 @@ describe('gestures record one history step per touch', () => {
 
   it('lasso: select by drawing, move as one step, delete', () => {
     const { page, a } = setup();
-    const log: { cmd: Command; scope?: CanvasObject }[] = [];
+    const log: { cmd: Command; scope?: Block }[] = [];
     const tool = new LassoTool(fakeHost(page, log), fakeEl());
     const cam = { x: 100, y: 100, scale: 1 }; // local → screen
     const s0 = a.strokes;

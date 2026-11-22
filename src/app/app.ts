@@ -1,17 +1,18 @@
 // Page app: cameras, focus mode, input routing, undo/redo and the frame loop.
 // Rendering of the page is in pageView.ts, previews in previews.ts, panels in
 // toolbars.ts, the minimap in minimapView.ts, loading/saving in session.ts, pen
-// gestures in penTools.ts / selectTool.ts / lassoTool.ts; logic lives in the pure
-// modules (model/, view/, ink/, input/).
+// gestures in penTools.ts / selectTool.ts / lassoTool.ts, text focus and its input
+// zone in textFocus.ts; logic lives in the pure modules (model/, view/, ink/, input/).
 
 import type { Stroke } from '../ink/stroke';
 import { InputLayer } from '../input/dom';
 import type { InputEvent, InputPoint } from '../input/types';
 import type { CanvasObject } from '../model/canvasObject';
-import { createBlock } from '../model/edits';
+import { createBlock, createText } from '../model/edits';
 import { MAX_PAGE_SIDE } from '../model/growth';
 import { Histories, type Command } from '../model/history';
 import { NEW_CANVAS_H, NEW_CANVAS_W } from '../model/migrate';
+import type { Block } from '../model/page';
 import { Breadcrumbs } from '../view/breadcrumbs';
 import {
   CANVAS_SCALE,
@@ -27,10 +28,10 @@ import {
   type Vec,
 } from '../view/camera';
 import { focusMotion, type Motion } from '../view/focusMotion';
-import { focusFrame, workArea, type Insets } from '../view/layout';
+import { focusFrame, revealEnd, scrollText, textFocusFrame, workArea, zoneRect, type Insets } from '../view/layout';
 import { centerOn } from '../view/minimap';
 import { Diagnostics } from './diagnostics';
-import { checkSaveText, diagText } from './diagPanel';
+import { DiagPanel } from './diagPanel';
 import { LassoTool } from './lassoTool';
 import { MinimapView } from './minimapView';
 import { overviewCamera, renderPage } from './pageView';
@@ -41,6 +42,7 @@ import { PreviewManager } from './previews';
 import type { TransferHost } from './pageTransfer';
 import { SelectTool, type SelectHost } from './selectTool';
 import { PageSession, TEST_PAGE_TITLE, openTestPage, openUserPage } from './session';
+import { TextFocus } from './textFocus';
 import { Toast, Toolbars, initialTools, renderCrumbs } from './toolbars';
 
 const FOCUS_ANIM_MS = 350;
@@ -83,13 +85,13 @@ export class App {
   private camTouched = false;
 
   /** Block in focus (null on the page). */
-  private focus: CanvasObject | null = null;
+  private focus: Block | null = null;
   /** Block drawn from vectors: the focused one, also while the exit animation runs. */
-  private vectorBlock: CanvasObject | null = null;
-  /** Block that left focus: drawn as vectors until its new preview is ready. */
+  private vectorBlock: Block | null = null;
+  /** Canvas that left focus: drawn as vectors until its new preview is ready. */
   private keepVector: CanvasObject | null = null;
   /** Last block that was in focus: target of "Проверить сохранение" outside focus. */
-  private lastFocused: CanvasObject | null = null;
+  private lastFocused: Block | null = null;
   private savedPageCam: Camera | null = null;
   private inner: Camera = IDENTITY;
   /** Opacity of the focus layer (focusView.ts): 0 on the page, 1 in focus. */
@@ -106,6 +108,8 @@ export class App {
   private readonly host: SelectHost = this.makeHost();
   private readonly select = new SelectTool(this.host, $('selbar'));
   private readonly lasso = new LassoTool(this.host, $('lassobar'));
+  // After a word: the new line is scrolled above the zone.
+  private readonly text = new TextFocus(this.host, () => zoneRect(this.W, this.H, this.bars), (o) => (this.pageCam = revealEnd(this.pageCam, o.bounds, this.H, this.bars)));
 
   private readonly previews = new PreviewManager();
   private previewVersion = 0;
@@ -116,8 +120,6 @@ export class App {
   private lastAnnotationStrokes = 0;
 
   private readonly diag = new Diagnostics();
-  private diagVisible = false;
-  private lastDiagUpdate = 0;
   private deviceId = '—';
   private errors: string[] = [];
   private readonly toaster = new Toast($('toast'));
@@ -139,7 +141,7 @@ export class App {
       this.pageCam = centerOn(this.pageCam, p, this.W, this.H);
       this.mainDirty = true;
     });
-    this.toolbars = new Toolbars(initialTools(), $('penbar'), $('pagebar'), () => this.toolsChanged(), {
+    this.toolbars = new Toolbars(initialTools(), $('penbar'), $('pagebar'), $('textbar'), () => this.toolsChanged(), {
       undo: () => this.undoRedo(false),
       redo: () => this.undoRedo(true),
     });
@@ -190,11 +192,12 @@ export class App {
     this.bars = { top: TOP_BAR, bottom: this.toolbars.bottomInset(this.H) };
   }
 
-  private focusCamera(b: CanvasObject): Camera {
+  private focusCamera(b: Block): Camera {
+    if (b.kind === 'text') return textFocusFrame(b.bounds, this.W, this.H, this.bars, PAGE_SCALE);
     return focusFrame(b.bounds, this.W, this.H, this.bars, FOCUS_FILL, PAGE_SCALE);
   }
 
-  private focusGeometry(b: CanvasObject) {
+  private focusGeometry(b: Block) {
     return focusGeometry(this.pageCam, b.bounds, this.inner, this.W, this.H, this.bars);
   }
 
@@ -218,9 +221,9 @@ export class App {
   /** For .wbpage export/import (pageTransfer.ts). */
   transferHost(): TransferHost {
     return {
-      flushedPage: async () => (await this.session?.flush(), this.page),
+      flushedPage: async () => (this.text.flush(), await this.session?.flush(), this.page), // the unfinished word too
       userPage: () => this.userSession?.page ?? null,
-      flushUser: async () => this.userSession?.flush(),
+      flushUser: async () => (this.text.flush(), await this.userSession?.flush()),
       showUserSession: (s, errors) => {
         this.errors = errors;
         this.userSession = s;
@@ -237,6 +240,8 @@ export class App {
 
   private setSession(s: PageSession): void {
     this.cancelPen();
+    this.text.exit(); // the unfinished word goes into the page being left, which is saved
+    void this.session?.flush();
     this.session = s;
     this.previews.clear();
     this.histories.clear();
@@ -285,7 +290,7 @@ export class App {
 
   // ---------- focus ----------
 
-  private enterFocus(b: CanvasObject, now: number): void {
+  private enterFocus(b: Block, now: number): void {
     this.finishAnim();
     this.camTouched = true;
     this.cancelPen();
@@ -296,6 +301,7 @@ export class App {
     this.keepVector = null;
     this.lastFocused = b;
     this.inner = IDENTITY;
+    if (b.kind === 'text') this.text.enter(b);
     this.crumbs = new Breadcrumbs(IDENTITY, now);
     this.updateUi(); // shows the pen panel first: its height is measured for the frame
     this.startAnim(now, FOCUS_ANIM_MS, this.focusCamera(b), IDENTITY, 1);
@@ -307,11 +313,12 @@ export class App {
     this.finishAnim();
     this.cancelPen();
     this.lasso.clear();
+    this.text.exit(); // a word still in the zone is inserted
     this.focus = null;
     this.crumbs = null;
     this.startAnim(now, FOCUS_ANIM_MS, this.savedPageCam ?? this.overviewCamera(), IDENTITY, 0, () => {
       this.vectorBlock = null;
-      this.keepVector = b; // vectors until the preview of the new content is ready
+      this.keepVector = b.kind === 'canvas' ? b : null; // vectors until the preview of the new content is ready
     });
     this.updateUi();
   }
@@ -370,11 +377,13 @@ export class App {
         this.snapshot = { page: this.pageCam, inner: this.inner };
         break;
       case 'pan':
-        if (this.focus) this.setInner(pan(this.inner, e.dx / this.pageCam.scale, e.dy / this.pageCam.scale), now);
+        if (this.focus?.kind === 'text') this.pageCam = scrollText(this.pageCam, this.focus.bounds, e.dy, this.H, this.bars);
+        else if (this.focus) this.setInner(pan(this.inner, e.dx / this.pageCam.scale, e.dy / this.pageCam.scale), now);
         else this.pageCam = pan(this.pageCam, e.dx, e.dy);
         this.mainDirty = true;
         break;
       case 'pinch':
+        if (this.focus?.kind === 'text') break; // text focus: no zoom (one line height for the app)
         if (this.focus) {
           const o = this.focus.bounds;
           const tb = (p: Vec) => screenToBlock(this.pageCam, o, p);
@@ -397,9 +406,10 @@ export class App {
         }
         break;
       case 'doubleTap': {
-        // In focus the whole work area is the canvas: double-tap does nothing (exit: button, crumb ×1).
+        // Canvas focus: the whole work area is the canvas, double-tap does nothing; text focus: outside the block and zone it leaves.
         const hit = this.focus ? null : this.session.page.hit(toWorld(this.pageCam, e));
         if (hit) this.enterFocus(hit, now);
+        else if (this.text.exitsOnDoubleTap(e, this.pageCam)) this.exitFocus(now);
         break;
       }
     }
@@ -410,6 +420,7 @@ export class App {
     const tools = this.toolbars.state;
     const b = this.focus;
     this.activeDirty = true;
+    if (b?.kind === 'text') return void (this.gesture = this.text.down(points));
     if (b) {
       this.gesture = focusPenGesture(this.host, this.lasso, tools, b, this.focusGeometry(b), points);
       return;
@@ -418,7 +429,7 @@ export class App {
       this.gesture = this.select.down(first);
       return;
     }
-    if (tools.pageTool === 'newCanvas') return this.newCanvas(toWorld(this.pageCam, first));
+    if (tools.pageTool === 'newCanvas' || tools.pageTool === 'newText') return this.newBlock(toWorld(this.pageCam, first), tools.pageTool === 'newText');
     if (this.session!.page.annotations.broken) return this.refuse('Аннотации не прочитались и открыты только для просмотра');
     this.gesture =
       tools.pageTool === 'eraser'
@@ -431,9 +442,9 @@ export class App {
     this.toast(msg);
   }
 
-  private newCanvas(center: Vec): void {
-    const rect = { x: center.x - NEW_CANVAS_W / 2, y: center.y - NEW_CANVAS_H / 2, w: NEW_CANVAS_W, h: NEW_CANVAS_H };
-    const created = createBlock(this.session!.page, rect);
+  private newBlock(c: Vec, text: boolean): void {
+    const page = this.session!.page;
+    const created = text ? createText(page, c) : createBlock(page, { x: c.x - NEW_CANVAS_W / 2, y: c.y - NEW_CANVAS_H / 2, w: NEW_CANVAS_W, h: NEW_CANVAS_H });
     this.gesture = CONSUMED;
     if (!created) return this.toast(`Здесь нельзя: страница не больше ${CEILING}`);
     this.toolbars.state.pageTool = 'quickPen';
@@ -488,10 +499,10 @@ export class App {
     };
   }
 
-  /** Records an applied edit as one undo step (canvas `scope` or the page) and saves it. */
-  private record(cmd: Command | null, scope?: CanvasObject, redraw = true): void {
+  /** Records an applied edit as one undo step (of the block `scope` or of the page) and saves it. */
+  private record(cmd: Command | null, scope?: Block, redraw = true): void {
     if (!cmd) return;
-    (scope ? this.histories.canvas(scope.id) : this.histories.page).push(cmd);
+    (scope ? this.histories.of(scope) : this.histories.page).push(cmd);
     this.edited(cmd);
     if (redraw) this.mainDirty = true;
   }
@@ -504,12 +515,13 @@ export class App {
     this.refreshButtons();
   }
 
-  /** Undo/redo: of the focused canvas in focus, of the page outside focus. */
+  /** Undo/redo: of the focused block in focus (a word still in the zone is inserted first), of the page outside focus. */
   private undoRedo(redo: boolean): void {
     if (!this.session) return;
     this.cancelPen();
     this.lasso.clear();
-    const h = this.focus ? this.histories.canvas(this.focus.id) : this.histories.page;
+    this.text.flush();
+    const h = this.focus ? this.histories.of(this.focus) : this.histories.page;
     const cmd = redo ? h.redo() : h.undo();
     if (!cmd) return;
     const o = this.page?.find(cmd.target);
@@ -519,8 +531,8 @@ export class App {
   }
 
   /** After a resize: vectors (when outlines are cached) instead of a placeholder until the new preview is built. */
-  private showVectorsUntilPreview(o: CanvasObject): void {
-    if (!o.deleted && o.strokes.length > 0 && o.outlines.size >= o.strokes.length && !this.previews.fresh(o)) this.keepVector = o;
+  private showVectorsUntilPreview(o: Block): void {
+    if (o.kind === 'canvas' && !o.deleted && o.strokes.length > 0 && o.outlines.size >= o.strokes.length && !this.previews.fresh(o)) this.keepVector = o;
   }
 
   private drawFinished(b: CanvasObject, stroke: Stroke, cam: Camera): void {
@@ -543,7 +555,7 @@ export class App {
     if (this.mainDirty) this.renderMain();
     if (this.activeDirty) this.renderActive();
     const page = this.page;
-    if (page && !this.focus) {
+    if (page && this.focus?.kind !== 'canvas') {
       const view = visibleWorld(this.pageCam, this.W, this.H);
       const deadline = Math.max(performance.now() + MIN_SLICE_MS, start + FRAME_WORK_MS);
       this.previews.step(deadline, (id) => {
@@ -551,10 +563,7 @@ export class App {
         return o ? rectDistance(o.bounds, view) : Infinity;
       });
     }
-    if (this.diagVisible && start - this.lastDiagUpdate > 200) {
-      this.lastDiagUpdate = start;
-      this.renderDiag(start);
-    }
+    this.diagPanel.tick(start);
     this.diag.onFrameWork(performance.now() - start);
     requestAnimationFrame(() => this.frame());
   }
@@ -595,7 +604,9 @@ export class App {
         o.outlines.clear();
       }
     }
-    if (this.focus) {
+    if (this.focus?.kind === 'text') {
+      this.text.draw(ctx, this.anim ? this.mix : 1);
+    } else if (this.focus) {
       this.lasso.drawOverlay(ctx, this.canvasCam(), workArea(this.W, this.H, this.bars));
     } else {
       this.select.drawOverlay(ctx, this.pageCam);
@@ -621,13 +632,6 @@ export class App {
 
   private buildUi(): void {
     $('exit').addEventListener('click', () => this.exitFocus(performance.now()));
-    $('diag-toggle').addEventListener('click', () => {
-      this.diagVisible = !this.diagVisible;
-      $('diag').classList.toggle('hidden', !this.diagVisible);
-      if (this.diagVisible) this.renderDiag(performance.now());
-    });
-    $('check-save').addEventListener('click', () => this.checkSave());
-    $('clear-data').addEventListener('click', () => void this.clearData());
     $('test-page').addEventListener('click', () => void this.toggleTestPage());
     this.updateUi();
   }
@@ -640,8 +644,8 @@ export class App {
   }
 
   private refreshButtons(): void {
-    const h = this.focus ? this.histories.peekCanvas(this.focus.id) : this.histories.page;
-    this.toolbars.update(this.focus !== null, this.session !== null, h?.canUndo ?? false, h?.canRedo ?? false);
+    const h = this.focus ? this.histories.peek(this.focus) : this.histories.page;
+    this.toolbars.update(this.focus?.kind ?? 'page', this.session !== null, h?.canUndo ?? false, h?.canRedo ?? false);
   }
 
   private updateUi(): void {
@@ -672,8 +676,8 @@ export class App {
     });
   }
 
-  private renderDiag(now: number): void {
-    $('diag-text').textContent = diagText(now, {
+  private readonly diagPanel = new DiagPanel({
+    state: () => ({
       diag: this.diag,
       block: this.focus ?? this.vectorBlock,
       page: this.page,
@@ -686,23 +690,9 @@ export class App {
       deviceId: this.deviceId,
       extra: this.diagExtra(),
       errors: this.errors,
-    });
-  }
-
-  private checkSave(): void {
-    $('check-result').textContent = checkSaveText(this.focus ?? this.lastFocused);
-  }
-
-  /** Removes all strokes (blocks and annotations) of the current page; blocks stay. */
-  private async clearData(): Promise<void> {
-    const s = this.session;
-    if (!s || !confirm(`Удалить все штрихи и аннотации на странице «${s.page.title}»? Блоки останутся. Отменить нельзя.`)) return;
-    this.cancelPen();
-    this.lasso.clear();
-    this.histories.clear();
-    this.refreshButtons();
-    const done = s.clearStrokes();
-    this.mainDirty = true;
-    $('check-result').textContent = (await done) ? 'Данные очищены.' : 'Не удалось сохранить очистку (см. диагностику).';
-  }
+    }),
+    checkTarget: () => this.focus ?? this.lastFocused,
+    session: () => this.session,
+    beforeClear: () => (this.cancelPen(), this.lasso.clear(), this.histories.clear(), this.refreshButtons(), (this.mainDirty = true)),
+  });
 }

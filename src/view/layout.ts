@@ -2,7 +2,7 @@
 // panels so that they never go under the (measured) top and bottom bars or off
 // the screen. Pure.
 
-import { fitRect, type Camera, type Rect, type ScaleLimits } from './camera';
+import { clampScale, fitRect, type Camera, type Rect, type ScaleLimits } from './camera';
 
 /** Screen strips taken by fixed UI at the top and bottom, px. */
 export interface Insets {
@@ -20,6 +20,66 @@ export function focusFrame(rect: Rect, W: number, H: number, insets: Insets, fil
 /** Work area of focus mode: the whole screen between the top and bottom bars. */
 export function workArea(W: number, H: number, insets: Insets): Rect {
   return { x: 0, y: insets.top, w: W, h: Math.max(0, H - insets.top - insets.bottom) };
+}
+
+// ---------- text focus (Р-6.6, Р-5.4) ----------
+
+/** Height of the handwriting input zone at the bottom of the work area, screen px. */
+export const ZONE_H = 200;
+/** Guide baseline of the zone (from its top) and the x-height its guides suggest, screen px. */
+export const ZONE_BASELINE = 140;
+export const ZONE_X_HEIGHT = 50;
+/** Gap between the framed text block and the top bar / the zone, px. */
+export const TEXT_FOCUS_MARGIN = 16;
+/** Text focus frames the block by width, filling this much of the screen width… */
+export const TEXT_FOCUS_FILL = 0.92;
+/** …but never magnifies more than this (a narrow block would get huge lines). */
+export const TEXT_FOCUS_MAX_SCALE = 3;
+
+/** The input zone: a full-width strip right above the bottom bar. */
+export function zoneRect(W: number, H: number, insets: Insets): Rect {
+  return { x: 0, y: H - insets.bottom - ZONE_H, w: W, h: ZONE_H };
+}
+
+/** Insets of the free area in text focus: the zone is taken from the bottom. */
+export function textInsets(insets: Insets): Insets {
+  return { top: insets.top, bottom: insets.bottom + ZONE_H };
+}
+
+/** Allowed range of the block's top edge on screen: top-aligned, or scrolled up to show its end. */
+function topRange(rect: Rect, scale: number, H: number, insets: Insets): [number, number] {
+  const free = textInsets(insets);
+  const top = free.top + TEXT_FOCUS_MARGIN;
+  const bottom = H - free.bottom - TEXT_FOCUS_MARGIN;
+  return [Math.min(top, bottom - rect.h * scale), top];
+}
+
+/**
+ * Page camera of text focus: the block framed by WIDTH (centred, TEXT_FOCUS_FILL of
+ * the screen width), its top under the top bar; a block taller than the free area
+ * above the zone is shown at its end (where the next word goes).
+ */
+export function textFocusFrame(rect: Rect, W: number, H: number, insets: Insets, lim: ScaleLimits): Camera {
+  const scale = clampScale(Math.min((W * TEXT_FOCUS_FILL) / Math.max(1, rect.w), TEXT_FOCUS_MAX_SCALE), lim);
+  const [lo] = topRange(rect, scale, H, insets);
+  return { x: (W - rect.w * scale) / 2 - rect.x * scale, y: lo - rect.y * scale, scale };
+}
+
+/**
+ * Vertical scroll of the block in text focus (one finger): only up and down, within
+ * the range where the block is top-aligned or its end is above the zone.
+ */
+export function scrollText(cam: Camera, rect: Rect, dy: number, H: number, insets: Insets): Camera {
+  const [lo, hi] = topRange(rect, cam.scale, H, insets);
+  const top = Math.max(lo, Math.min(hi, rect.y * cam.scale + cam.y + dy));
+  return { ...cam, y: top - rect.y * cam.scale };
+}
+
+/** After the block grew: scroll up just enough that its end is above the zone (no change otherwise). */
+export function revealEnd(cam: Camera, rect: Rect, H: number, insets: Insets): Camera {
+  const bottom = H - textInsets(insets).bottom - TEXT_FOCUS_MARGIN;
+  const over = (rect.y + rect.h) * cam.scale + cam.y - bottom;
+  return over > 0 ? { ...cam, y: cam.y - over } : cam;
 }
 
 /** Distance between a floating panel and its target, px. */

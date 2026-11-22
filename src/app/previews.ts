@@ -122,7 +122,7 @@ export class PreviewManager {
     this.warms.set(obj.id, { obj, density: 0, distance });
   }
 
-  isWarmWanted(obj: CanvasObject): boolean {
+  isWarmWanted(obj: { id: string }): boolean {
     return this.warms.has(obj.id);
   }
 

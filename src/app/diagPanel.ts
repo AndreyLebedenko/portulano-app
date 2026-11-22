@@ -1,8 +1,8 @@
-// Text of the diagnostics panel and of the "Проверить сохранение" check (К-4).
+// The diagnostics panel (⚙): its text, refreshed while it is open, the
+// "Проверить сохранение" check (К-4) and "Очистить данные".
 
 import { checkRoundTrip } from '../ink/codec';
-import type { CanvasObject } from '../model/canvasObject';
-import type { Page } from '../model/page';
+import type { Block, Page } from '../model/page';
 import { LONG_FRAME_WINDOW, type Diagnostics } from './diagnostics';
 import { PREVIEW_BUDGET_BYTES } from './previewPlan';
 import type { PreviewStats } from './previews';
@@ -11,7 +11,7 @@ import type { PageSession } from './session';
 export interface DiagState {
   diag: Diagnostics;
   /** Block in focus (or being left). */
-  block: CanvasObject | null;
+  block: Block | null;
   page: Page | null;
   previews: PreviewStats;
   pageScale: number;
@@ -27,6 +27,8 @@ export interface DiagState {
 
 const f = (v: number | undefined, digits = 2) => (v === undefined || Number.isNaN(v) ? '—' : v.toFixed(digits));
 const mb = (b: number) => (b / (1024 * 1024)).toFixed(1);
+/** Strokes of a block (all words of a text block, in glyph coordinates). */
+const strokesOf = (b: Block) => (b.kind === 'text' ? b.allStrokes() : b.strokes);
 
 export function diagText(now: number, s: DiagState): string {
   const d = s.diag;
@@ -50,7 +52,10 @@ export function diagText(now: number, s: DiagState): string {
     );
   }
   lines.push(
-    s.block ? `Штрихов в блоке: ${s.block.strokes.length}, отрисовано в кадре: ${s.focusStrokes}` : 'Не в фокусе',
+    s.block
+      ? `Штрихов в блоке: ${strokesOf(s.block).length}, отрисовано в кадре: ${s.focusStrokes}` +
+          (s.block.kind === 'text' ? `, слов ${s.block.items.length}, строк ${s.block.layout.lines}` : '')
+      : 'Не в фокусе',
     `Несохранённые изменения: ${s.session?.hasPending ? 'да' : 'нет'}${s.session && !s.session.persistent ? ' (страница не сохраняется)' : ''}`,
     `Устройство: ${s.deviceId}`,
     ...(s.extra ?? []),
@@ -60,12 +65,13 @@ export function diagText(now: number, s: DiagState): string {
 }
 
 /** К-4: encode → decode the strokes of the block and report the max deviation in quantStep units. */
-export function checkSaveText(b: CanvasObject | null): string {
+export function checkSaveText(b: Block | null): string {
   if (!b) return 'Сначала войдите в фокус блока и нарисуйте штрихи.';
-  if (b.strokes.length === 0) return `Блок ${b.id}: штрихов нет.`;
+  const strokes = strokesOf(b);
+  if (strokes.length === 0) return `Блок ${b.id}: штрихов нет.`;
   try {
-    const r = checkRoundTrip(b.strokes);
-    const steps = b.strokes.map((s) => Math.log2(s.quantStep));
+    const r = checkRoundTrip(strokes);
+    const steps = strokes.map((s) => Math.log2(s.quantStep));
     const ok = r.maxDeviationSteps <= 0.5;
     return [
       `Блок ${b.id}: штрихов ${r.strokes}, точек ${r.points}, ${r.bytes} байт`,
@@ -74,5 +80,52 @@ export function checkSaveText(b: CanvasObject | null): string {
     ].join('\n');
   } catch (e) {
     return `Ошибка: ${String(e)}`;
+  }
+}
+
+/** What the panel needs from the app. */
+export interface DiagHost {
+  state(): DiagState;
+  /** Block of "Проверить сохранение": the focused one or the last focused. */
+  checkTarget(): Block | null;
+  session(): PageSession | null;
+  /** Before "Очистить данные": stop the pen, drop selections and the undo history. */
+  beforeClear(): void;
+}
+
+const el = (id: string) => document.getElementById(id)!;
+const REFRESH_MS = 200;
+
+export class DiagPanel {
+  private visible = false;
+  private last = 0;
+
+  constructor(private readonly host: DiagHost) {
+    el('diag-toggle').addEventListener('click', () => {
+      this.visible = !this.visible;
+      el('diag').classList.toggle('hidden', !this.visible);
+      if (this.visible) this.render(performance.now());
+    });
+    el('check-save').addEventListener('click', () => (el('check-result').textContent = checkSaveText(host.checkTarget())));
+    el('clear-data').addEventListener('click', () => void this.clearData());
+  }
+
+  /** Each frame: refreshes the text while the panel is open. */
+  tick(now: number): void {
+    if (this.visible && now - this.last > REFRESH_MS) this.render(now);
+  }
+
+  private render(now: number): void {
+    this.last = now;
+    el('diag-text').textContent = diagText(now, this.host.state());
+  }
+
+  /** Removes all strokes (blocks, words and annotations) of the current page; blocks stay. */
+  private async clearData(): Promise<void> {
+    const s = this.host.session();
+    if (!s || !confirm(`Удалить все штрихи и аннотации на странице «${s.page.title}»? Блоки останутся. Отменить нельзя.`)) return;
+    this.host.beforeClear();
+    const ok = await s.clearStrokes();
+    el('check-result').textContent = ok ? 'Данные очищены.' : 'Не удалось сохранить очистку (см. диагностику).';
   }
 }

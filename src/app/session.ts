@@ -6,6 +6,7 @@
 import { decodeInk, encodeInk } from '../ink/codec';
 import type { Stroke } from '../ink/stroke';
 import { CanvasObject } from '../model/canvasObject';
+import { flowKey, isFlowKey } from '../model/flowFormat';
 import { newId } from '../model/ids';
 import { defaultPage, migrateProto, type NewPageParams } from '../model/migrate';
 import { ANNOTATIONS_KEY, Page, type StoredPage } from '../model/page';
@@ -59,11 +60,17 @@ export class PageSession {
     return this.saver.flush();
   }
 
-  /** Removes all strokes of blocks and annotations (blocks stay) and saves; false if saving failed. */
+  /** Removes all strokes of blocks (words of text blocks) and annotations (blocks stay) and saves; false if saving failed. */
   async clearStrokes(): Promise<boolean> {
     for (const o of this.page.live) {
-      if (o.broken || o.strokes.length === 0) continue;
-      o.setStrokes([]);
+      if (o.broken) continue;
+      if (o.kind === 'text') {
+        if (o.items.length === 0) continue;
+        o.setItems([]);
+      } else {
+        if (o.strokes.length === 0) continue;
+        o.setStrokes([]);
+      }
       this.objectChanged(o.id);
     }
     if (!this.page.annotations.broken) {
@@ -84,7 +91,9 @@ export class PageSession {
         continue;
       }
       const o = this.page.find(id);
-      if (o && !o.broken) inks.set(id, o.encode());
+      if (!o || o.broken) continue;
+      inks.set(id, o.encode());
+      if (o.kind === 'text') inks.set(flowKey(id), o.encodeFlow());
     }
     await this.store.savePage({ manifest: this.page.toManifest(), inks });
   }
@@ -93,7 +102,7 @@ export class PageSession {
 /** Decodes the stored blobs one per frame (big pages), then builds the page. */
 async function pageFromStoredAsync(s: StoredPage, errors: string[], progress?: (done: number, total: number) => void): Promise<Page> {
   const decoded = new Map<Uint8Array, Stroke[]>();
-  const blobs = [...s.inks.values()];
+  const blobs = [...s.inks].filter(([k]) => !isFlowKey(k)).map(([, b]) => b);
   for (let i = 0; i < blobs.length; i++) {
     try {
       decoded.set(blobs[i]!, decodeInk(blobs[i]!));

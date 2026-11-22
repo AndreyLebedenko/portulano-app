@@ -19,16 +19,26 @@ export interface HandlePoint {
   y: number;
 }
 
-/** Active handles of a block whose SCREEN rectangle is `r`. */
-export function handlePoints(r: Rect): HandlePoint[] {
+/**
+ * Handles of a text block: only the left and right side, which change the width
+ * (its height follows the content). They stay active however low the block is.
+ */
+export const WIDTH_HANDLES: readonly Handle[] = ['w', 'e'];
+
+/**
+ * Active handles of a block whose SCREEN rectangle is `r`. `only`: the block's
+ * handle set (a text block: WIDTH_HANDLES), always active; default: all 8 with the
+ * side-length rule above.
+ */
+export function handlePoints(r: Rect, only?: readonly Handle[]): HandlePoint[] {
   const xs = { w: r.x, c: r.x + r.w / 2, e: r.x + r.w };
   const ys = { n: r.y, c: r.y + r.h / 2, s: r.y + r.h };
   const out: HandlePoint[] = [];
-  for (const h of HANDLES) {
+  for (const h of only ?? HANDLES) {
     const hx = h.includes('w') ? 'w' : h.includes('e') ? 'e' : 'c';
     const hy = h.startsWith('n') ? 'n' : h.startsWith('s') ? 's' : 'c';
-    if (hx === 'c' && r.w < SIDE_HANDLE_MIN_PX) continue;
-    if (hy === 'c' && r.h < SIDE_HANDLE_MIN_PX) continue;
+    if (!only && hx === 'c' && r.w < SIDE_HANDLE_MIN_PX) continue;
+    if (!only && hy === 'c' && r.h < SIDE_HANDLE_MIN_PX) continue;
     out.push({ handle: h, x: xs[hx], y: ys[hy] });
   }
   return out;
@@ -51,13 +61,14 @@ export function selectTarget<T>(
   selected: Rect | null,
   hit: (pagePoint: Vec) => T | undefined,
   tol = HANDLE_HIT_PX,
+  only?: readonly Handle[],
 ): SelectTarget<T> {
   const w = toWorld(cam, p);
   if (selected) {
     const r = { x: selected.x * cam.scale + cam.x, y: selected.y * cam.scale + cam.y, w: selected.w * cam.scale, h: selected.h * cam.scale };
     let best: Handle | null = null;
     let bestD = tol;
-    for (const hp of handlePoints(r)) {
+    for (const hp of handlePoints(r, only)) {
       const d = Math.hypot(hp.x - p.x, hp.y - p.y);
       if (d <= bestD) {
         bestD = d;

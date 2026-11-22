@@ -1,13 +1,16 @@
-// Tool panels. In focus: the full pen panel (pen, eraser, lasso, 3 widths, 4 colours).
-// Outside focus: the page toolbar (Р-6.10, Р-5.5): select, quick pen, eraser, new
-// canvas, plus width and colour for annotations. The two have separate state.
-// Both end with "Отменить" / "Повторить" (disabled when there is nothing to undo/redo).
+// Tool panels. In canvas focus: the full pen panel (pen, eraser, lasso, 3 widths,
+// 4 colours). In text focus: the text panel (the pen writes in the input zone; step
+// 3.1 has no tools there). Outside focus: the page toolbar (Р-6.10, Р-5.5): select,
+// quick pen, eraser, new canvas, new text, plus width and colour for annotations.
+// All end with "Отменить" / "Повторить" (disabled when there is nothing to undo/redo).
 
 import { crumbLabel, type Crumb, type Breadcrumbs } from '../view/breadcrumbs';
 import { COLORS, WIDTHS_PX, colorHex } from './scene';
 
 export type FocusTool = 'pen' | 'eraser' | 'lasso';
-export type PageTool = 'select' | 'quickPen' | 'eraser' | 'newCanvas';
+export type PageTool = 'select' | 'quickPen' | 'eraser' | 'newCanvas' | 'newText';
+/** Which bottom panel is shown: outside focus, in canvas focus, in text focus. */
+export type BarMode = 'page' | 'canvas' | 'text';
 
 export interface ToolState {
   focusTool: FocusTool;
@@ -84,6 +87,7 @@ export class Toolbars {
     readonly state: ToolState,
     private readonly penbar: HTMLElement,
     private readonly pagebar: HTMLElement,
+    private readonly textbar: HTMLElement,
     changed: () => void,
     undo: UndoActions,
   ) {
@@ -106,24 +110,30 @@ export class Toolbars {
         { label: 'Быстрое перо', on: () => s.pageTool === 'quickPen', pick: () => (s.pageTool = 'quickPen') },
         { label: 'Ластик', on: () => s.pageTool === 'eraser', pick: () => (s.pageTool = 'eraser') },
         { label: 'Новый canvas', on: () => s.pageTool === 'newCanvas', pick: () => (s.pageTool = 'newCanvas') },
+        { label: 'Новый текст', on: () => s.pageTool === 'newText', pick: () => (s.pageTool = 'newText') },
       ],
       { get: () => s.annWidth, set: (w) => ((s.annWidth = w), (s.pageTool = 'quickPen')) },
       { get: () => s.annColor, set: (c) => ((s.annColor = c), (s.pageTool = 'quickPen')) },
       changed,
     );
-    this.history = [undoButtons(penbar, undo), undoButtons(pagebar, undo)];
+    const label = document.createElement('span');
+    label.className = 'label';
+    label.textContent = 'Пишите в зоне ввода';
+    textbar.appendChild(label);
+    this.history = [undoButtons(penbar, undo), undoButtons(pagebar, undo), undoButtons(textbar, undo)];
   }
 
   /** Screen strip taken by the visible bottom toolbar (1 or 2 rows) plus a small gap, px. */
   bottomInset(viewH: number): number {
-    const bar = this.penbar.classList.contains('hidden') ? this.pagebar : this.penbar;
+    const bar = [this.penbar, this.textbar].find((b) => !b.classList.contains('hidden')) ?? this.pagebar;
     const r = bar.getBoundingClientRect();
     return (r.height > 0 ? Math.max(0, viewH - r.top) : 0) + BAR_GAP;
   }
 
-  update(inFocus: boolean, ready: boolean, canUndo: boolean, canRedo: boolean): void {
-    this.penbar.classList.toggle('hidden', !inFocus);
-    this.pagebar.classList.toggle('hidden', inFocus || !ready);
+  update(mode: BarMode, ready: boolean, canUndo: boolean, canRedo: boolean): void {
+    this.penbar.classList.toggle('hidden', mode !== 'canvas');
+    this.textbar.classList.toggle('hidden', mode !== 'text');
+    this.pagebar.classList.toggle('hidden', mode !== 'page' || !ready);
     for (const b of [...this.penBtns, ...this.pageBtns]) b.el.classList.toggle('on', b.on());
     for (const h of this.history) {
       h.undo.disabled = !canUndo;

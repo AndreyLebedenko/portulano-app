@@ -46,8 +46,8 @@ describe('step-0 data transfer (Р-1.1, М-20)', () => {
   it('the transferred page loads with all strokes (through manifest JSON)', () => {
     const s = migrateProto(proto, params());
     const page = Page.fromStored({ manifest: parseManifest(serializeManifest(s.manifest)), inks: s.inks });
-    expect(page.live.map((o) => o.strokes.length)).toEqual([40, 3, 120]);
-    expect(page.live[2]!.strokes).toEqual(decodeInk(proto.get('canvas-3')!));
+    expect(page.live.map((o) => page.canvas(o.id)!.strokes.length)).toEqual([40, 3, 120]);
+    expect(page.canvas(page.live[2]!.id)!.strokes).toEqual(decodeInk(proto.get('canvas-3')!));
   });
 
   it('the copy is independent of the source buffers', () => {

@@ -2,16 +2,19 @@
 // 8 size handles, the context panel (Фокус, Удалить), moving and resizing with the
 // pen. The model is changed once, at pen up, as one history step; during the drag
 // the page is drawn with an override (pageView.ts), so the preview is not rebuilt
-// while moving and is rebuilt after a resize is released.
+// while moving and is rebuilt after a resize is released. A text block has only
+// the left/right handles: its width is set by the user, its height follows the
+// content (a narrower block may get taller — refused at the page ceiling).
 
 import type { InputPoint } from '../input/types';
-import type { CanvasObject } from '../model/canvasObject';
 import { deleteBlock, moveBlock, resizeBlock, resizeShiftsContent } from '../model/edits';
 import type { History, StrokesEdit } from '../model/history';
+import type { Block } from '../model/page';
+import { canPlace } from '../model/growth';
 import { moveRect, resizeRect, type Handle } from '../model/placement';
 import { toWorld, type Camera, type Rect, type Vec } from '../view/camera';
 import { placePanel, type Insets } from '../view/layout';
-import { handlePoints, selectTarget } from '../view/selection';
+import { WIDTH_HANDLES, handlePoints, selectTarget } from '../view/selection';
 import type { PenGesture, PenHost } from './penTools';
 import { rectToScreen } from './render';
 
@@ -23,15 +26,18 @@ const HANDLE_SIZE_PX = 12;
 export interface SelectHost extends PenHost {
   canvasHistory(id: string): History<StrokesEdit> | undefined;
   /** A block was resized (its preview is stale). */
-  resized(obj: CanvasObject): void;
-  enterFocus(obj: CanvasObject): void;
+  resized(obj: Block): void;
+  enterFocus(obj: Block): void;
   /** A block was deleted (drop its preview). */
-  deleted(obj: CanvasObject): void;
+  deleted(obj: Block): void;
 }
+
+/** Handle set of a block: all 8, or only the width handles of a text block. */
+export const handlesOf = (o: Block): readonly Handle[] | undefined => (o.kind === 'text' ? WIDTH_HANDLES : undefined);
 
 /** How the page draws a block being dragged: content shifted by `offset`, clipped to `rect` (page units). */
 export interface DragOverride {
-  obj: CanvasObject;
+  obj: Block;
   rect: Rect;
   offset: Vec;
 }
@@ -46,7 +52,7 @@ class BlockDrag implements PenGesture {
   constructor(
     private readonly tool: SelectTool,
     private readonly host: SelectHost,
-    readonly obj: CanvasObject,
+    readonly obj: Block,
     private readonly handle: Handle | null,
     private readonly startScreen: Vec,
   ) {
@@ -71,6 +77,7 @@ class BlockDrag implements PenGesture {
     const dx = w.x - this.startPage.x;
     const dy = w.y - this.startPage.y;
     this.rect = this.handle ? resizeRect(this.start, this.handle, dx, dy, this.others) : moveRect(this.start, dx, dy, this.others);
+    if (this.obj.kind === 'text') this.rect = { ...this.rect, h: this.obj.heightFor(this.rect.w) };
     this.host.redrawMain();
   }
 
@@ -84,6 +91,11 @@ class BlockDrag implements PenGesture {
     }
     if (this.obj.broken && resizeShiftsContent(this.obj, this.rect)) {
       h.toast('Блок не прочитался: его левую и верхнюю границу менять нельзя');
+      h.redrawMain();
+      return;
+    }
+    if (this.obj.kind === 'text' && !canPlace(this.others, this.rect)) {
+      h.toast(`Так нельзя: текст станет выше, а страница не больше ${h.ceilingText}`);
       h.redrawMain();
       return;
     }
@@ -101,7 +113,7 @@ class BlockDrag implements PenGesture {
 }
 
 export class SelectTool {
-  private _selected: CanvasObject | null = null;
+  private _selected: Block | null = null;
   private drag: BlockDrag | null = null;
 
   constructor(
@@ -121,7 +133,7 @@ export class SelectTool {
     mk('Удалить', () => this.deleteSelected());
   }
 
-  get selected(): CanvasObject | null {
+  get selected(): Block | null {
     return this._selected;
   }
 
@@ -129,7 +141,7 @@ export class SelectTool {
     return this.drag?.override ?? null;
   }
 
-  select(obj: CanvasObject | null): void {
+  select(obj: Block | null): void {
     if (obj === this._selected) return;
     this._selected = obj;
     this.host.redrawMain();
@@ -152,8 +164,9 @@ export class SelectTool {
   /** Pen-down with the tool active: decides the target and returns the gesture. */
   down(p: InputPoint): PenGesture {
     const h = this.host;
-    const t = selectTarget(p, h.pageCam, this._selected?.bounds ?? null, (w) => h.page.hit(w));
-    let obj: CanvasObject;
+    const sel = this._selected;
+    const t = selectTarget(p, h.pageCam, sel?.bounds ?? null, (w) => h.page.hit(w), undefined, sel ? handlesOf(sel) : undefined);
+    let obj: Block;
     let handle: Handle | null = null;
     switch (t.kind) {
       case 'empty':
@@ -193,7 +206,7 @@ export class SelectTool {
     ctx.lineWidth = 2;
     ctx.strokeRect(r.x - 1, r.y - 1, r.w + 2, r.h + 2);
     const s = HANDLE_SIZE_PX;
-    for (const hp of handlePoints(r)) {
+    for (const hp of handlePoints(r, handlesOf(o))) {
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(hp.x - s / 2, hp.y - s / 2, s, s);
       ctx.strokeRect(hp.x - s / 2, hp.y - s / 2, s, s);
