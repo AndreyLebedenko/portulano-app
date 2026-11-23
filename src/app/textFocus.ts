@@ -1,14 +1,19 @@
 // Text focus (Р-6.6, Р-5.4, М-12): pen input in the handwriting zone, the pause
-// that turns the zone strokes into a word, normalization and appending the word to
-// the end of the flow as one step of the block's history. The pen outside the zone
-// does nothing in step 3.1 (cursor — step 3.2). Camera and framing are pure
-// functions in view/layout.ts; drawing is in textFocusView.ts.
+// that turns the zone strokes into a word, normalization and putting the word into
+// the flow as one step of the block's history: at the cursor, or in place of the
+// selected word. A pen TAP on the block moves the cursor or selects a word (step
+// 3.2; the hit rule is pure, model/textCursor.ts); the pen elsewhere outside the
+// zone does nothing. Camera and framing are pure functions in view/layout.ts;
+// drawing is in textFocusView.ts.
 
 import { ActiveStroke } from '../ink/activeStroke';
 import { Tool, type Stroke } from '../ink/stroke';
 import type { InputPoint } from '../input/types';
-import { appendWord } from '../model/edits';
+import { FlowEdit, deleteWord, insertWord, replaceWord } from '../model/edits';
+import type { Command } from '../model/history';
 import { normalizeWord } from '../model/inkNormalize';
+import { cursorSpot, flowRight, startsWrappedLine, tapTarget, wordRect, type Cursor } from '../model/textCursor';
+import { LINE_HEIGHT } from '../model/textFlow';
 import type { TextObject } from '../model/textObject';
 import { WordPause } from '../model/wordPause';
 import { rectContains, type Camera, type Rect, type Vec } from '../view/camera';
@@ -16,10 +21,13 @@ import { ZONE_BASELINE, ZONE_X_HEIGHT } from '../view/layout';
 import { CONSUMED, toLocal, type PenGesture, type PenHost } from './penTools';
 import { drawLiveStroke, rectToScreen } from './render';
 import { COLORS } from './scene';
-import { drawInputZone } from './textFocusView';
+import { drawCursor, drawInputZone, drawWordSelection } from './textFocusView';
 
 /** Pen in the zone: colour and width (screen px; normalization scales it with the word). */
 export const ZONE_PEN = { color: COLORS[0], widthPx: 5 } as const;
+
+/** A pen touch on the block that moves farther than this (screen px) is not a tap; nothing is drawn either way. */
+export const PEN_TAP_SLOP_PX = 8;
 
 /** One stroke in the zone; at pen up it joins the word being written. */
 class ZoneStroke implements PenGesture {
@@ -58,18 +66,46 @@ class ZoneStroke implements PenGesture {
   }
 }
 
+/** A pen touch on the block: a tap when it did not move noticeably (then `onTap` runs at pen up). */
+class TapGesture implements PenGesture {
+  private moved = 0;
+
+  constructor(
+    private readonly start: Vec,
+    private readonly onTap: (p: Vec) => void,
+  ) {}
+
+  move(points: InputPoint[]): void {
+    for (const p of points) this.moved = Math.max(this.moved, Math.hypot(p.x - this.start.x, p.y - this.start.y));
+  }
+
+  up(): void {
+    if (this.moved <= PEN_TAP_SLOP_PX) this.onTap(this.start);
+  }
+
+  cancel(): void {}
+
+  drawActive(): void {}
+}
+
 export class TextFocus {
   private obj: TextObject | null = null;
   private readonly pause: WordPause;
+  /** Gap where the next word goes (state of the focus, not data: neither saved nor in the history). */
+  private cursor: Cursor = { index: 0, lineStart: false };
+  /** Selected word (index) or null; the cursor is not shown while a word is selected. */
+  private selected: number | null = null;
 
   /**
-   * `zone`: the zone's current screen rectangle; `wordAdded`: the block grew (the
-   * app scrolls its end into view).
+   * `zone`: the zone's current screen rectangle; `wordAdded`: the block changed — the
+   * app scrolls the cursor's line (page coordinates) into view; `stateChanged`: the
+   * selection changed (the "Удалить слово" button).
    */
   constructor(
     private readonly host: PenHost,
     private readonly zone: () => Rect,
-    private readonly wordAdded: (obj: TextObject) => void,
+    private readonly wordAdded: (obj: TextObject, cursorLine: Rect) => void,
+    private readonly stateChanged: () => void = () => {},
     pause?: (onWord: (strokes: Stroke[]) => void) => WordPause,
   ) {
     const onWord = (s: Stroke[]) => this.commit(s);
@@ -85,9 +121,29 @@ export class TextFocus {
     return this.pause.strokes;
   }
 
+  /** Gap of the cursor, clamped into the flow. */
+  get cursorIndex(): number {
+    return Math.min(this.cursor.index, this.obj?.items.length ?? 0);
+  }
+
+  /** Where the cursor is drawn (block coordinates: x, line index), or null outside a text block. */
+  get cursorPlace(): { x: number; line: number } | null {
+    const o = this.obj;
+    return o ? cursorSpot(o.layout, o.widthsOf(), { index: this.cursorIndex, lineStart: this.cursor.lineStart }) : null;
+  }
+
+  /** The selected word, or null. */
+  get selectedIndex(): number | null {
+    const o = this.obj;
+    return o && this.selected !== null && this.selected < o.items.length ? this.selected : null;
+  }
+
   enter(obj: TextObject): void {
     this.pause.discard();
     this.obj = obj;
+    this.selected = null;
+    this.cursor = { index: obj.items.length, lineStart: false }; // at the end of the flow
+    this.stateChanged();
   }
 
   /**
@@ -97,6 +153,8 @@ export class TextFocus {
   exit(): void {
     this.pause.flush();
     this.obj = null;
+    this.selected = null;
+    this.stateChanged();
   }
 
   /** Ends the word in the zone now (before undo/redo). */
@@ -104,21 +162,92 @@ export class TextFocus {
     this.pause.flush();
   }
 
-  /** Pen-down in text focus: a zone stroke, or null (outside the zone the pen does nothing). */
+  /**
+   * After an undo/redo step (the app passes the command the history returned, null when
+   * there was nothing to undo): the selection goes; the cursor moves to the place of the
+   * undone/redone flow edit (after the restored word, or where the removed one was);
+   * for anything else it stays, kept inside the flow. Returns `cmd`.
+   */
+  afterHistory(cmd: Command | null, redo: boolean): Command | null {
+    this.selected = null;
+    if (cmd instanceof FlowEdit && cmd.obj === this.obj) this.cursor = { index: redo ? cmd.cursorRedo : cmd.cursorUndo, lineStart: false };
+    this.cursor = { index: this.cursorIndex, lineStart: this.cursor.lineStart };
+    this.host.redrawMain();
+    this.stateChanged();
+    return cmd;
+  }
+
+  /** Pen-down in text focus: a zone stroke, a tap on the block, or null (elsewhere the pen does nothing). */
   down(points: InputPoint[]): PenGesture | null {
     const first = points[0];
     const z = this.zone();
-    if (!this.obj || !first || !rectContains(z, first)) return null;
-    if (this.obj.broken) {
-      this.host.toast('Блок не прочитался и открыт только для просмотра');
-      return CONSUMED;
+    const obj = this.obj;
+    if (!obj || !first) return null;
+    if (rectContains(z, first)) {
+      if (obj.broken) {
+        this.host.toast('Блок не прочитался и открыт только для просмотра');
+        return CONSUMED;
+      }
+      return new ZoneStroke(this.pause, this.host, { x: z.x, y: z.y, scale: 1 }, points);
     }
-    return new ZoneStroke(this.pause, this.host, { x: z.x, y: z.y, scale: 1 }, points);
+    if (!obj.broken && rectContains(this.tapRegion(obj), first)) return new TapGesture(first, (p) => this.tap(p));
+    return null;
   }
 
-  /** Does a double-tap at screen point `p` leave focus (outside the block and outside the zone)? */
+  /** Does a double-tap at screen point `p` leave focus (outside the tap region of the block, see tapRegion, and outside the zone)? */
   exitsOnDoubleTap(p: Vec, pageCam: Camera): boolean {
-    return this.obj !== null && !rectContains(rectToScreen(pageCam, this.obj.bounds), p) && !rectContains(this.zone(), p);
+    return this.obj !== null && !rectContains(this.tapRegion(this.obj, pageCam), p) && !rectContains(this.zone(), p);
+  }
+
+  /**
+   * The "Удалить слово" button: deletes the selected word as one step; the cursor stands where the word was.
+   * A word still being written is ended first and replaces the selected one — then there is nothing left to delete.
+   */
+  deleteSelected(): void {
+    this.pause.flush();
+    const obj = this.obj;
+    const i = this.selectedIndex;
+    if (!obj || i === null) return;
+    const lineStart = startsWrappedLine(obj.layout, i);
+    const cmd = deleteWord(this.host.page, obj, i);
+    this.selected = null;
+    if (cmd) {
+      this.cursor = { index: i, lineStart };
+      this.host.record(cmd, obj);
+    }
+    this.host.redrawMain();
+    this.stateChanged();
+  }
+
+  /** Screen rectangle where a pen tap counts: the block, wider when a long word runs past its right edge. */
+  private tapRegion(obj: TextObject, cam: Camera = this.host.pageCam): Rect {
+    const b = obj.bounds;
+    const right = flowRight(obj.layout, obj.widthsOf());
+    return rectToScreen(cam, { ...b, w: Math.max(b.w, right) });
+  }
+
+  /**
+   * A pen tap at screen point `p`. A word being written ends first (it lands at the old
+   * cursor or replaces the old selection), then the tap applies to the block as it is now.
+   * A tap on a word selects it (on the selected word — unselects, the cursor stays; on
+   * another word — moves the selection); a tap on a gap puts the cursor there and unselects.
+   */
+  private tap(p: Vec): void {
+    this.pause.flush();
+    const obj = this.obj;
+    if (!obj || obj.broken) return;
+    const cam = this.host.pageCam;
+    const b = obj.bounds;
+    const local = { x: (p.x - cam.x) / cam.scale - b.x, y: (p.y - cam.y) / cam.scale - b.y };
+    const t = tapTarget(obj.layout, obj.widthsOf(), local);
+    if (t.kind === 'word') {
+      this.selected = this.selected === t.index ? null : t.index;
+    } else {
+      this.selected = null;
+      this.cursor = { index: t.index, lineStart: t.lineStart };
+    }
+    this.host.redrawMain();
+    this.stateChanged();
   }
 
   private commit(strokes: Stroke[]): void {
@@ -126,16 +255,45 @@ export class TextFocus {
     const n = normalizeWord(strokes, { baseline: ZONE_BASELINE, xHeight: ZONE_X_HEIGHT });
     this.host.redrawMain();
     if (!obj || !n) return;
-    const cmd = appendWord(this.host.page, obj, n.glyph);
+    const sel = this.selectedIndex;
+    const at = sel ?? this.cursorIndex;
+    const cmd = sel !== null ? replaceWord(this.host.page, obj, sel, n.glyph) : insertWord(this.host.page, obj, at, n.glyph);
     if (!cmd) {
       this.host.toast(`Слово не вставлено: страница не больше ${this.host.ceilingText}`);
       return;
     }
+    this.selected = null;
+    this.cursor = { index: at + 1, lineStart: false };
     this.host.record(cmd, obj);
-    this.wordAdded(obj);
+    this.stateChanged();
+    this.wordAdded(obj, this.cursorLineRect(obj));
+  }
+
+  /** The line of the cursor in page coordinates, the block's full width. */
+  private cursorLineRect(obj: TextObject): Rect {
+    const b = obj.bounds;
+    const { line } = this.cursorPlace!;
+    return { x: b.x, y: b.y + line * LINE_HEIGHT, w: b.w, h: LINE_HEIGHT };
   }
 
   draw(ctx: CanvasRenderingContext2D, mix: number): void {
-    if (this.obj) drawInputZone(ctx, this.zone(), this.pause.strokes, mix);
+    const obj = this.obj;
+    if (!obj) return;
+    drawInputZone(ctx, this.zone(), this.pause.strokes, mix);
+    if (obj.broken) return;
+    const cam = this.host.pageCam;
+    const b = obj.bounds;
+    const s = cam.scale;
+    const at = (x: number, y: number) => ({ x: (b.x + x) * s + cam.x, y: (b.y + y) * s + cam.y });
+    const widths = obj.widthsOf();
+    const sel = this.selectedIndex;
+    if (sel !== null) {
+      const r = wordRect(obj.layout, widths, sel);
+      drawWordSelection(ctx, { ...at(r.x, r.y), w: r.w * s, h: r.h * s }, mix);
+    } else {
+      const c = this.cursorPlace!;
+      const top = at(c.x, c.line * LINE_HEIGHT);
+      drawCursor(ctx, top.x, top.y, LINE_HEIGHT * s, mix);
+    }
   }
 }

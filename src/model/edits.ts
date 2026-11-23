@@ -1,5 +1,5 @@
 // Page-scope edits as undoable commands (Р-6.10, М-4, М-6): create, delete, move
-// and resize a block; and the text-block edit of its flow (Р-5.4: a word appended).
+// and resize a block; and the text-block edits of its flow (Р-5.4: a word inserted, deleted, replaced).
 // Each function applies the edit to the model and returns the command to record
 // (null when nothing changed or the edit was refused).
 
@@ -148,12 +148,18 @@ export function resizeShiftsContent(obj: Block, to: Rect): boolean {
   return obj.kind === 'canvas' && (obj.bounds.x !== to.x || obj.bounds.y !== to.y);
 }
 
-/** Text-block flow edit: undo restores the exact item list before, redo the one after. */
+/**
+ * Text-block flow edit (step 3.2: insert at an index, delete, replace): undo restores
+ * the exact item list before, redo the one after. `cursorUndo` / `cursorRedo` are
+ * the cursor gaps that make sense after the undo / redo (at the place of the edit).
+ */
 export class FlowEdit implements Command {
   constructor(
     readonly obj: TextObject,
     private readonly before: readonly FlowItem[],
     private readonly after: readonly FlowItem[],
+    readonly cursorUndo: number = before.length,
+    readonly cursorRedo: number = after.length,
   ) {}
 
   get target(): string {
@@ -170,15 +176,42 @@ export class FlowEdit implements Command {
 }
 
 /**
- * Appends a word to the end of the flow (step 3.1: no cursor yet). Null when the
- * grown block would push the page past the ceiling: the word is not inserted.
+ * Applies a new item list as one step. Null when the block is read-only, or when the
+ * new list makes the block taller and the page would grow past the ceiling (nothing
+ * changes then). A list that does not grow the block is never refused.
  */
-export function appendWord(page: Page, obj: TextObject, glyph: InkGlyph): FlowEdit | null {
+function flowEdit(page: Page, obj: TextObject, after: readonly FlowItem[], cursorUndo: number, cursorRedo: number): FlowEdit | null {
   if (obj.broken) return null;
   const before = obj.items;
-  const after = [...before, glyph];
   const b = obj.bounds;
-  if (!page.canPlace({ ...b, h: obj.heightFor(b.w, after) })) return null;
+  const h = obj.heightFor(b.w, after);
+  if (h > b.h && !page.canPlace({ ...b, h })) return null;
   obj.setItems(after);
-  return new FlowEdit(obj, before, after);
+  return new FlowEdit(obj, before, after, cursorUndo, cursorRedo);
+}
+
+/** Inserts a word into gap `index` (0…N); null when refused (see flowEdit) or the index is out of range. */
+export function insertWord(page: Page, obj: TextObject, index: number, glyph: InkGlyph): FlowEdit | null {
+  const items = obj.items;
+  if (!Number.isInteger(index) || index < 0 || index > items.length) return null;
+  return flowEdit(page, obj, [...items.slice(0, index), glyph, ...items.slice(index)], index, index + 1);
+}
+
+/** Appends a word to the end of the flow. */
+export function appendWord(page: Page, obj: TextObject, glyph: InkGlyph): FlowEdit | null {
+  return insertWord(page, obj, obj.items.length, glyph);
+}
+
+/** Deletes word `index`; always possible (a block never grows from it) except for a read-only block. */
+export function deleteWord(page: Page, obj: TextObject, index: number): FlowEdit | null {
+  const items = obj.items;
+  if (!Number.isInteger(index) || index < 0 || index >= items.length) return null;
+  return flowEdit(page, obj, [...items.slice(0, index), ...items.slice(index + 1)], index + 1, index);
+}
+
+/** Replaces word `index` by `glyph`; null when refused (see flowEdit) or the index is out of range. */
+export function replaceWord(page: Page, obj: TextObject, index: number, glyph: InkGlyph): FlowEdit | null {
+  const items = obj.items;
+  if (!Number.isInteger(index) || index < 0 || index >= items.length) return null;
+  return flowEdit(page, obj, [...items.slice(0, index), glyph, ...items.slice(index + 1)], index + 1, index + 1);
 }

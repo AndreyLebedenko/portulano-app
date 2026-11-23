@@ -1,6 +1,6 @@
 // Tool panels. In canvas focus: the full pen panel (pen, eraser, lasso, 3 widths,
-// 4 colours). In text focus: the text panel (the pen writes in the input zone; step
-// 3.1 has no tools there). Outside focus: the page toolbar (Р-6.10, Р-5.5): select,
+// 4 colours). In text focus: the text panel (the pen writes in the input zone; the
+// pen tap moves the cursor / selects a word; "Удалить слово" while a word is selected). Outside focus: the page toolbar (Р-6.10, Р-5.5): select,
 // quick pen, eraser, new canvas, new text, plus width and colour for annotations.
 // All end with "Отменить" / "Повторить" (disabled when there is nothing to undo/redo).
 
@@ -61,6 +61,8 @@ function makeBar(
 export interface UndoActions {
   undo: () => void;
   redo: () => void;
+  /** Text panel: delete the selected word. */
+  deleteWord: () => void;
 }
 
 function undoButtons(bar: HTMLElement, a: UndoActions): { undo: HTMLButtonElement; redo: HTMLButtonElement } {
@@ -82,6 +84,7 @@ export class Toolbars {
   private readonly penBtns: Btn[];
   private readonly pageBtns: Btn[];
   private readonly history: { undo: HTMLButtonElement; redo: HTMLButtonElement }[];
+  private readonly deleteWord: HTMLButtonElement;
 
   constructor(
     readonly state: ToolState,
@@ -120,6 +123,10 @@ export class Toolbars {
     label.className = 'label';
     label.textContent = 'Пишите в зоне ввода';
     textbar.appendChild(label);
+    this.deleteWord = document.createElement('button');
+    this.deleteWord.textContent = 'Удалить слово';
+    this.deleteWord.addEventListener('click', undo.deleteWord);
+    textbar.appendChild(this.deleteWord);
     this.history = [undoButtons(penbar, undo), undoButtons(pagebar, undo), undoButtons(textbar, undo)];
   }
 
@@ -130,7 +137,8 @@ export class Toolbars {
     return (r.height > 0 ? Math.max(0, viewH - r.top) : 0) + BAR_GAP;
   }
 
-  update(mode: BarMode, ready: boolean, canUndo: boolean, canRedo: boolean): void {
+  update(mode: BarMode, ready: boolean, canUndo: boolean, canRedo: boolean, wordSelected = false): void {
+    this.deleteWord.disabled = !wordSelected;
     this.penbar.classList.toggle('hidden', mode !== 'canvas');
     this.textbar.classList.toggle('hidden', mode !== 'text');
     this.pagebar.classList.toggle('hidden', mode !== 'page' || !ready);

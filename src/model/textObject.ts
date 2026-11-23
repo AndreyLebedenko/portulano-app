@@ -116,12 +116,14 @@ export class TextObject implements PageObject {
     return this._revision;
   }
 
+  /** Widths of `items` (default: the current ones), page units. */
+  widthsOf(items: readonly FlowItem[] = this._items): number[] {
+    return items.map((it) => itemWidth(it, this.measure));
+  }
+
   /** Layout of `items` (default: the current ones) in a block of width `w`. */
   layoutFor(w: number, items: readonly FlowItem[] = this._items): FlowLayout {
-    return layoutFlow(
-      items.map((it) => itemWidth(it, this.measure)),
-      w,
-    );
+    return layoutFlow(this.widthsOf(items), w);
   }
 
   /** Height the block would have with width `w` and `items`. */

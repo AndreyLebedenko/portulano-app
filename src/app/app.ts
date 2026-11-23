@@ -108,8 +108,7 @@ export class App {
   private readonly host: SelectHost = this.makeHost();
   private readonly select = new SelectTool(this.host, $('selbar'));
   private readonly lasso = new LassoTool(this.host, $('lassobar'));
-  // After a word: the new line is scrolled above the zone.
-  private readonly text = new TextFocus(this.host, () => zoneRect(this.W, this.H, this.bars), (o) => (this.pageCam = revealEnd(this.pageCam, o.bounds, this.H, this.bars)));
+  private readonly text = new TextFocus(this.host, () => zoneRect(this.W, this.H, this.bars), (_o, line) => (this.pageCam = revealEnd(this.pageCam, line, this.H, this.bars)), () => this.refreshButtons());
 
   private readonly previews = new PreviewManager();
   private previewVersion = 0;
@@ -144,6 +143,7 @@ export class App {
     this.toolbars = new Toolbars(initialTools(), $('penbar'), $('pagebar'), $('textbar'), () => this.toolsChanged(), {
       undo: () => this.undoRedo(false),
       redo: () => this.undoRedo(true),
+      deleteWord: () => this.text.deleteSelected(),
     });
 
     this.resize();
@@ -522,7 +522,7 @@ export class App {
     this.lasso.clear();
     this.text.flush();
     const h = this.focus ? this.histories.of(this.focus) : this.histories.page;
-    const cmd = redo ? h.redo() : h.undo();
+    const cmd = this.text.afterHistory(redo ? h.redo() : h.undo(), redo); // selection off, cursor to the place of the edit
     if (!cmd) return;
     const o = this.page?.find(cmd.target);
     if (o && !this.focus) this.showVectorsUntilPreview(o);
@@ -645,7 +645,7 @@ export class App {
 
   private refreshButtons(): void {
     const h = this.focus ? this.histories.peek(this.focus) : this.histories.page;
-    this.toolbars.update(this.focus?.kind ?? 'page', this.session !== null, h?.canUndo ?? false, h?.canRedo ?? false);
+    this.toolbars.update(this.focus?.kind ?? 'page', this.session !== null, h?.canUndo ?? false, h?.canRedo ?? false, this.text.selectedIndex !== null);
   }
 
   private updateUi(): void {

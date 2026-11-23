@@ -1,14 +1,17 @@
-// Step 3.1: normalization of a handwritten word (Р-5.4, М-12), the word pause and
-// the flow layout (М-11).
+// Step 3.1 / author's decision of 23.11.2026: normalization of a handwritten word
+// (Р-5.4, М-12) — one scale and one baseline for every word, "as written" — the word
+// pause and the flow layout (М-11).
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Stroke } from '../src/ink/stroke';
-import { CORE_DENSITY, SMALL_MARK, crossings, normalizeWord, wordBody, type ZoneMetrics } from '../src/model/inkNormalize';
+import { normalizeWord, type ZoneMetrics } from '../src/model/inkNormalize';
 import { LINE_HEIGHT, SPACE_WIDTH, TEXT_PAD_X, X_HEIGHT, heightForLines, layoutFlow } from '../src/model/textFlow';
 import { WORD_PAUSE_MS, WordPause } from '../src/model/wordPause';
+import { ZONE_BASELINE, ZONE_X_HEIGHT } from '../src/view/layout';
 import { word } from './helpers/handwriting';
 
-const ZONE: ZoneMetrics = { baseline: 140, xHeight: 50 };
+const ZONE: ZoneMetrics = { baseline: 140, xHeight: 25 };
+const SCALE = X_HEIGHT / ZONE.xHeight;
 
 /** y extent of the normalized glyph (glyph coordinates: baseline 0, up negative). */
 function yRange(strokes: readonly Stroke[]): [number, number] {
@@ -16,106 +19,106 @@ function yRange(strokes: readonly Stroke[]): [number, number] {
   return [Math.min(...ys), Math.max(...ys)];
 }
 
-describe('normalization: bbox, baseline, scale (Р-5.4)', () => {
-  for (const h of [30, 50, 90]) {
-    it(`a word without ascenders/descenders written ${h} px high gets the x-height ${X_HEIGHT} and sits on the baseline`, () => {
-      const n = normalizeWord(word('ono', { h, base: 150 }), ZONE)!;
-      expect(n.baseline).toBeCloseTo(150, 0);
-      expect(n.mainHeight / h).toBeCloseTo(1, 1);
-      const [top, bottom] = yRange(n.glyph.strokes);
-      expect(top).toBeCloseTo(-X_HEIGHT, 0);
-      expect(bottom).toBeCloseTo(0, 0);
-    });
-  }
+/** Written at the x-height `h` on the baseline `base` (zone y), from x0. */
+const write = (text: string, h = ZONE.xHeight, base = ZONE.baseline, x0 = 20) => word(text, { h, base, x0 });
 
-  it('ascenders do not change the scale: the body, not the full height, becomes the x-height', () => {
-    const h = 50;
-    const n = normalizeWord(word('dolly', { h, base: 150 }), ZONE)!;
-    // Full ink height is 2.8 h (ascenders 2 h, descender 0.8 h); the body is h.
-    expect(n.mainHeight / h).toBeGreaterThan(0.9);
-    expect(n.mainHeight / h).toBeLessThan(1.15);
-    expect(n.scale).toBeCloseTo(X_HEIGHT / n.mainHeight, 12);
-    const [top] = yRange(n.glyph.strokes);
-    expect(top).toBeLessThan(-1.8 * X_HEIGHT); // the ascender rises above the body
-    expect(top).toBeGreaterThan(-2.3 * X_HEIGHT);
+describe('normalization: one scale, one baseline, as written (Р-5.4)', () => {
+  it('the zone constants: guides at the natural writing size, room for descenders below the baseline', () => {
+    expect(ZONE_X_HEIGHT).toBe(25);
+    expect(ZONE_BASELINE).toBe(140);
+    expect(ZONE).toEqual({ baseline: ZONE_BASELINE, xHeight: ZONE_X_HEIGHT });
   });
 
-  it('descenders do not move the baseline: у/р hang below it', () => {
-    const h = 60;
-    const n = normalizeWord(word('pypy', { h, base: 150 }), ZONE)!;
-    expect(Math.abs(n.baseline - 150)).toBeLessThan(0.1 * h);
-    const [, bottom] = yRange(n.glyph.strokes);
-    expect(bottom).toBeGreaterThan(0.6 * X_HEIGHT); // descender ≈ 0.8 x-height below the line
-    expect(n.mainHeight / h).toBeCloseTo(1, 1);
-  });
-
-  it('a word with a trailing comma or dot keeps its baseline and scale', () => {
-    for (const w of ['ono,', 'nono.']) {
-      const n = normalizeWord(word(w, { h: 50, base: 150 }), ZONE)!;
-      expect(n.baseline).toBeCloseTo(150, 0);
-      expect(n.mainHeight).toBeCloseTo(50, 0);
-    }
-  });
-
-  it('a dot or comma written alone gets the nominal zone scale and the zone guide line (not blown up)', () => {
-    for (const w of ['.', ',', '-']) {
-      const n = normalizeWord(word(w, { h: 50, base: ZONE.baseline }), ZONE)!;
-      expect(n.scale).toBe(X_HEIGHT / ZONE.xHeight);
+  it("the scale is X_HEIGHT / zone x-height for every word, the baseline is the zone's", () => {
+    for (const w of ['o', 'n', 'ono', 'dolly', 'pypy', '.', ',', '-']) {
+      const n = normalizeWord(write(w), ZONE)!;
+      expect(n.scale).toBe(SCALE);
       expect(n.baseline).toBe(ZONE.baseline);
     }
-    const dot = normalizeWord(word('.', { h: 50, base: ZONE.baseline }), ZONE)!;
-    const [top, bottom] = yRange(dot.glyph.strokes);
-    expect(bottom - top).toBeLessThan(0.2 * X_HEIGHT);
-    expect(bottom).toBeCloseTo(0, 5);
-    // A comma hangs below the line.
-    const comma = normalizeWord(word(',', { h: 50, base: ZONE.baseline }), ZONE)!;
-    expect(yRange(comma.glyph.strokes)[1]).toBeGreaterThan(0.2 * X_HEIGHT);
   });
 
-  it('small-mark threshold: ink lower than SMALL_MARK of the zone x-height', () => {
-    const tiny = word('n', { h: ZONE.xHeight * SMALL_MARK * 0.9 });
-    expect(normalizeWord(tiny, ZONE)!.scale).toBe(X_HEIGHT / ZONE.xHeight);
-    const small = word('n', { h: ZONE.xHeight * SMALL_MARK * 1.2 });
-    expect(normalizeWord(small, ZONE)!.scale).toBeGreaterThan(X_HEIGHT / ZONE.xHeight);
-  });
-
-  it('glyph x starts at the left of the ink; width is the scaled ink width; strokes keep style, width scales', () => {
-    const src = word('ono', { x0: 333, h: 50 });
-    const n = normalizeWord(src, ZONE)!;
-    const xs = n.glyph.strokes.flatMap((s) => s.points.map((p) => p.x));
+  it('the same strokes shifted along x give the same word: x counts from the left edge of the ink', () => {
+    const a = normalizeWord(write('dolly', 25, 140, 10), ZONE)!;
+    const b = normalizeWord(write('dolly', 25, 140, 333), ZONE)!;
+    expect(b.glyph.width).toBeCloseTo(a.glyph.width, 9);
+    b.glyph.strokes.forEach((s, i) =>
+      s.points.forEach((p, k) => {
+        expect(p.x).toBeCloseTo(a.glyph.strokes[i]!.points[k]!.x, 9);
+        expect(p.y).toBe(a.glyph.strokes[i]!.points[k]!.y);
+      }),
+    );
+    const xs = b.glyph.strokes.flatMap((s) => s.points.map((p) => p.x));
     expect(Math.min(...xs)).toBe(0);
-    expect(Math.max(...xs)).toBeCloseTo(n.glyph.width, 9);
+    expect(Math.max(...xs)).toBeCloseTo(b.glyph.width, 9);
+  });
+
+  it('a shift along y against the guides is kept, in proportion to the scale ("as written")', () => {
+    const [t0, b0] = yRange(normalizeWord(write('ono', 25, 140), ZONE)!.glyph.strokes);
+    const [t1, b1] = yRange(normalizeWord(write('ono', 25, 125), ZONE)!.glyph.strokes); // written 15 px higher
+    expect(t1 - t0).toBeCloseTo(-15 * SCALE, 6);
+    expect(b1 - b0).toBeCloseTo(-15 * SCALE, 6);
+    expect(b0).toBeCloseTo(0, 6); // on the guide: on the line
+    expect(b1).toBeLessThan(-5); // floating above the line
+  });
+
+  it('every point is mapped as y = (written - baseline) x scale, x = (written - left) x scale', () => {
+    const src = write('dolly', 30, 150, 77);
+    const n = normalizeWord(src, ZONE)!;
+    const left = Math.min(...src.flatMap((s) => s.points.map((p) => p.x)));
+    n.glyph.strokes.forEach((s, i) =>
+      s.points.forEach((p, k) => {
+        const o = src[i]!.points[k]!;
+        expect(p.y).toBeCloseTo((o.y - ZONE.baseline) * SCALE, 9);
+        expect(p.x).toBeCloseTo((o.x - left) * SCALE, 9);
+      }),
+    );
+  });
+
+  it('single letters written at the same size come out the same height, whatever their shape (no per-word scale)', () => {
+    for (const w of ['o', 'n', 'ono']) {
+      const [top, bottom] = yRange(normalizeWord(write(w, 22), ZONE)!.glyph.strokes);
+      expect(top).toBeCloseTo(-22 * SCALE, 6);
+      expect(bottom).toBeCloseTo(0, 6);
+    }
+    // 20…29 px (what the author's letters measured): the size follows what was written, linearly — no 3× spread.
+    const written = [20, 22, 25, 29];
+    const sizes = written.map((h) => -yRange(normalizeWord(write('o', h), ZONE)!.glyph.strokes)[0]);
+    sizes.forEach((v, i) => expect(v).toBeCloseTo(written[i]! * SCALE, 6));
+    expect(Math.max(...sizes) / Math.min(...sizes)).toBeCloseTo(29 / 20, 6);
+  });
+
+  it('ascenders and descenders keep their written length; the scale is not taken from the body of the word', () => {
+    expect(yRange(normalizeWord(write('dolly'), ZONE)!.glyph.strokes)[0]).toBeCloseTo(-2 * 25 * SCALE, 6); // ascender: twice the body
+    expect(yRange(normalizeWord(write('pypy'), ZONE)!.glyph.strokes)[1]).toBeCloseTo(0.8 * 25 * SCALE, 6);
+  });
+
+  it('a dot and a comma stand where they were written relative to the baseline', () => {
+    const [dTop, dBottom] = yRange(normalizeWord(write('.'), ZONE)!.glyph.strokes);
+    expect(dBottom).toBeCloseTo(0, 6); // on the line
+    expect(dBottom - dTop).toBeLessThan(0.2 * X_HEIGHT);
+    expect(yRange(normalizeWord(write(','), ZONE)!.glyph.strokes)[1]).toBeCloseTo(0.35 * 25 * SCALE, 6); // hangs below the line
+    // A dot written higher is higher, not snapped to the line.
+    expect(yRange(normalizeWord(write('.', 25, 120), ZONE)!.glyph.strokes)[1]).toBeCloseTo(-20 * SCALE, 6);
+  });
+
+  it('width is the scaled ink width; strokes keep style, line width scales, quantStep is a power of two', () => {
+    const src = write('ono', 25, 140, 333);
+    const n = normalizeWord(src, ZONE)!;
     const srcXs = src.flatMap((s) => s.points.map((p) => p.x));
-    expect(n.glyph.width).toBeCloseTo((Math.max(...srcXs) - Math.min(...srcXs)) * n.scale, 9);
+    expect(n.glyph.width).toBeCloseTo((Math.max(...srcXs) - Math.min(...srcXs)) * SCALE, 9);
     const s0 = n.glyph.strokes[0]!;
     expect(s0.color).toBe(src[0]!.color);
-    expect(s0.width).toBe(Math.fround(src[0]!.width * n.scale));
+    expect(s0.width).toBe(Math.fround(src[0]!.width * SCALE));
     expect(Number.isInteger(Math.log2(s0.quantStep))).toBe(true);
     expect(s0.points[0]!.t).toBe(src[0]!.points[0]!.t);
   });
 
-  it('deterministic: the same strokes give the same glyph; position in the zone does not matter', () => {
-    const a = normalizeWord(word('dolly', { x0: 10, base: 120 }), ZONE)!;
-    const b = normalizeWord(word('dolly', { x0: 10, base: 120 }), ZONE)!;
-    expect(a).toEqual(b);
-    const c = normalizeWord(word('dolly', { x0: 400, base: 160 }), ZONE)!;
-    expect(c.glyph.width).toBeCloseTo(a.glyph.width, 6);
-    expect(yRange(c.glyph.strokes)[0]).toBeCloseTo(yRange(a.glyph.strokes)[0], 6);
+  it('deterministic: the same strokes give the same glyph', () => {
+    expect(normalizeWord(write('dolly'), ZONE)).toEqual(normalizeWord(write('dolly'), ZONE));
   });
 
   it('no ink → null', () => {
     expect(normalizeWord([], ZONE)).toBeNull();
-  });
-
-  it('crossing profile: a horizontal stroke does not count, the body run is ≥ CORE_DENSITY of the peak', () => {
-    const [n] = word('n', { h: 40, base: 100 });
-    expect(crossings([n!], 80)).toBe(2); // both legs
-    expect(crossings([n!], 101)).toBe(0);
-    const l = word('loll', { h: 40, base: 100 });
-    const body = wordBody(l, 20, 100, 2.5);
-    expect(body.bottom).toBe(100);
-    expect(body.top).toBeCloseTo(60, 0); // not 20: ascender rows have 3 of 5 crossings
-    expect(3 / 5).toBeLessThan(CORE_DENSITY);
   });
 });
 

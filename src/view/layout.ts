@@ -26,9 +26,14 @@ export function workArea(W: number, H: number, insets: Insets): Rect {
 
 /** Height of the handwriting input zone at the bottom of the work area, screen px. */
 export const ZONE_H = 200;
-/** Guide baseline of the zone (from its top) and the x-height its guides suggest, screen px. */
+/**
+ * Guide baseline of the zone (from its top) and the x-height its guides suggest, screen px.
+ * Every word is scaled by X_HEIGHT / ZONE_X_HEIGHT and put on this baseline (inkNormalize.ts),
+ * so ZONE_X_HEIGHT is the natural size of the author's writing (about 20-25 px measured on
+ * the iPad); below the baseline ZONE_H - ZONE_BASELINE px are left for descenders.
+ */
 export const ZONE_BASELINE = 140;
-export const ZONE_X_HEIGHT = 50;
+export const ZONE_X_HEIGHT = 25;
 /** Gap between the framed text block and the top bar / the zone, px. */
 export const TEXT_FOCUS_MARGIN = 16;
 /** Text focus frames the block by width, filling this much of the screen width… */

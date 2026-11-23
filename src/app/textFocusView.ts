@@ -61,9 +61,37 @@ export function drawInputZone(ctx: CanvasRenderingContext2D, zone: Rect, strokes
   if (strokes.length === 0) {
     ctx.fillStyle = '#8a93a3';
     ctx.font = '15px -apple-system, system-ui, sans-serif';
-    ctx.fillText('Пишите слово здесь — после паузы оно встанет в конец текста', zone.x + 20, zone.y + 28);
+    ctx.fillText('Пишите слово здесь — после паузы оно встанет на место курсора', zone.x + 20, zone.y + 28);
   }
   const cam = { x: zone.x, y: zone.y, scale: 1 };
   for (const s of strokes) drawStroke(ctx, s, cam);
+  ctx.restore();
+}
+
+const CURSOR_COLOR = '#2f7df6';
+const SELECT_FILL = 'rgba(47, 125, 246, 0.2)';
+const SELECT_EDGE = '#2f7df6';
+
+/** The cursor: a vertical bar of the line height at screen x, from screen y `top`. */
+export function drawCursor(ctx: CanvasRenderingContext2D, x: number, top: number, height: number, mix: number): void {
+  if (mix <= 0) return;
+  ctx.save();
+  ctx.globalAlpha = mix;
+  ctx.fillStyle = CURSOR_COLOR;
+  const w = 2;
+  ctx.fillRect(Math.round(x - w / 2), Math.round(top), w, Math.round(height));
+  ctx.restore();
+}
+
+/** A selected word: a tinted fill with a thin frame over its rectangle (screen px); the layout does not change. */
+export function drawWordSelection(ctx: CanvasRenderingContext2D, r: Rect, mix: number): void {
+  if (mix <= 0) return;
+  ctx.save();
+  ctx.globalAlpha = mix;
+  ctx.fillStyle = SELECT_FILL;
+  ctx.fillRect(r.x, r.y, r.w, r.h);
+  ctx.strokeStyle = SELECT_EDGE;
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(r.x + 0.75, r.y + 0.75, r.w - 1.5, r.h - 1.5);
   ctx.restore();
 }
