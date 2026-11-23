@@ -2,6 +2,8 @@
 // collect while the pen keeps coming back; WORD_PAUSE_MS after the last pen-up
 // with no new touch of the zone, all collected strokes become one word. A touch
 // before the pause ends continues the same word. Timers are injected (tests).
+// A stroke that `endsPass` (the space dash, step 3.3) ends the pass at its pen-up,
+// without waiting for the pause. One pass may hold several words (wordSplit.ts).
 
 import type { Stroke } from '../ink/stroke';
 
@@ -27,6 +29,7 @@ export class WordPause {
     private readonly onWord: (strokes: Stroke[]) => void,
     private readonly timers: Timers = browserTimers,
     readonly pauseMs = WORD_PAUSE_MS,
+    private readonly endsPass: (s: Stroke) => boolean = () => false,
   ) {}
 
   /** Strokes of the word being written (not yet a word). */
@@ -49,7 +52,8 @@ export class WordPause {
     this.penIsDown = false;
     if (stroke) this._strokes.push(stroke);
     this.stopTimer();
-    if (this._strokes.length > 0) this.timer = this.timers.set(() => this.flush(), this.pauseMs);
+    if (stroke && this.endsPass(stroke)) this.flush();
+    else if (this._strokes.length > 0) this.timer = this.timers.set(() => this.flush(), this.pauseMs);
   }
 
   /** Ends the word now (leaving focus, undo): the collected strokes become a word. */

@@ -1,6 +1,6 @@
 // Drawing of text focus (Р-6.6, Р-5.4): the page stays visible around the block,
 // dimmed, with the block framed; the handwriting input zone at the bottom with its
-// guides and the strokes of the word being written.
+// guides and the strokes of the pass being written (a space dash is drawn faint).
 
 import type { Stroke } from '../ink/stroke';
 import type { Rect } from '../view/camera';
@@ -31,8 +31,14 @@ export function drawTextFocusLayer(ctx: CanvasRenderingContext2D, g: FocusGeomet
   ctx.restore();
 }
 
-/** The input zone at `zone` (screen) with its guides and `strokes` (zone coordinates). */
-export function drawInputZone(ctx: CanvasRenderingContext2D, zone: Rect, strokes: readonly Stroke[], mix: number): void {
+/** Alpha of a space dash in the zone: it is not ink and will not be drawn in the line, so it is shown faint. */
+export const DASH_ALPHA = 0.4;
+
+/**
+ * The input zone at `zone` (screen) with its guides and `strokes` (zone coordinates);
+ * the strokes `isDash` says are space dashes are drawn faint.
+ */
+export function drawInputZone(ctx: CanvasRenderingContext2D, zone: Rect, strokes: readonly Stroke[], mix: number, isDash: (s: Stroke) => boolean = () => false): void {
   if (mix <= 0) return;
   ctx.save();
   ctx.globalAlpha = mix;
@@ -61,10 +67,20 @@ export function drawInputZone(ctx: CanvasRenderingContext2D, zone: Rect, strokes
   if (strokes.length === 0) {
     ctx.fillStyle = '#8a93a3';
     ctx.font = '15px -apple-system, system-ui, sans-serif';
-    ctx.fillText('Пишите слово здесь — после паузы оно встанет на место курсора', zone.x + 20, zone.y + 28);
+    ctx.fillText('Пишите здесь — после паузы слова встанут на место курсора', zone.x + 20, zone.y + 28);
+    ctx.fillText('Прочерк под сплошной линией — пробел, он сразу вставляет написанное', zone.x + 20, zone.y + 50);
   }
   const cam = { x: zone.x, y: zone.y, scale: 1 };
-  for (const s of strokes) drawStroke(ctx, s, cam);
+  for (const s of strokes) {
+    if (!isDash(s)) {
+      drawStroke(ctx, s, cam);
+      continue;
+    }
+    ctx.save();
+    ctx.globalAlpha = mix * DASH_ALPHA;
+    drawStroke(ctx, s, cam);
+    ctx.restore();
+  }
   ctx.restore();
 }
 

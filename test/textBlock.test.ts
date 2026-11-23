@@ -476,13 +476,13 @@ describe('text focus: framing, scroll, zone (Р-6.6, Р-5.4)', () => {
       expect(log).toHaveLength(1);
       expect(log[0]!.scope).toBe(t);
       expect(grown).toEqual([t]);
-      write(tf, word('dolly'));
+      write(tf, word('dolly', { h: ZONE_X_HEIGHT })); // written at the guides' x-height: twice as large would split at the gaps (step 3.3)
       vi.advanceTimersByTime(WORD_PAUSE_MS);
       expect(t.items).toHaveLength(2);
       // The space between words is automatic: the second word starts SPACE_WIDTH after the first.
       expect(t.layout.placed[1]!.x).toBeCloseTo(TEXT_PAD_X + (t.items[0] as InkGlyph).width + SPACE_WIDTH, 9);
       // Normalized: the zone x-height becomes the line x-height.
-      const n = normalizeWord(word('dolly').map((s) => ({ ...s, points: s.points.map((p) => ({ ...p, y: p.y + ZONE_BASELINE - 150 })) })), {
+      const n = normalizeWord(word('dolly', { h: ZONE_X_HEIGHT }).map((s) => ({ ...s, points: s.points.map((p) => ({ ...p, y: p.y + ZONE_BASELINE - 150 })) })), {
         baseline: ZONE_BASELINE,
         xHeight: ZONE_X_HEIGHT,
       })!;

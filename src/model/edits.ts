@@ -1,5 +1,5 @@
 // Page-scope edits as undoable commands (Р-6.10, М-4, М-6): create, delete, move
-// and resize a block; and the text-block edits of its flow (Р-5.4: a word inserted, deleted, replaced).
+// and resize a block; and the text-block edits of its flow (Р-5.4: a word or a phrase inserted, a word deleted, replaced).
 // Each function applies the edit to the model and returns the command to record
 // (null when nothing changed or the edit was refused).
 
@@ -190,11 +190,19 @@ function flowEdit(page: Page, obj: TextObject, after: readonly FlowItem[], curso
   return new FlowEdit(obj, before, after, cursorUndo, cursorRedo);
 }
 
+/**
+ * Inserts the words of one pass into gap `index` (0…N) as ONE step (undo takes them all
+ * out); null when refused (see flowEdit), there are no words, or the index is out of range.
+ */
+export function insertWords(page: Page, obj: TextObject, index: number, glyphs: readonly InkGlyph[]): FlowEdit | null {
+  const items = obj.items;
+  if (glyphs.length === 0 || !Number.isInteger(index) || index < 0 || index > items.length) return null;
+  return flowEdit(page, obj, [...items.slice(0, index), ...glyphs, ...items.slice(index)], index, index + glyphs.length);
+}
+
 /** Inserts a word into gap `index` (0…N); null when refused (see flowEdit) or the index is out of range. */
 export function insertWord(page: Page, obj: TextObject, index: number, glyph: InkGlyph): FlowEdit | null {
-  const items = obj.items;
-  if (!Number.isInteger(index) || index < 0 || index > items.length) return null;
-  return flowEdit(page, obj, [...items.slice(0, index), glyph, ...items.slice(index)], index, index + 1);
+  return insertWords(page, obj, index, [glyph]);
 }
 
 /** Appends a word to the end of the flow. */
@@ -209,9 +217,14 @@ export function deleteWord(page: Page, obj: TextObject, index: number): FlowEdit
   return flowEdit(page, obj, [...items.slice(0, index), ...items.slice(index + 1)], index + 1, index);
 }
 
+/** Replaces word `index` by the words of one pass as ONE step; null when refused (see flowEdit), there are no words, or the index is out of range. */
+export function replaceWithWords(page: Page, obj: TextObject, index: number, glyphs: readonly InkGlyph[]): FlowEdit | null {
+  const items = obj.items;
+  if (glyphs.length === 0 || !Number.isInteger(index) || index < 0 || index >= items.length) return null;
+  return flowEdit(page, obj, [...items.slice(0, index), ...glyphs, ...items.slice(index + 1)], index + 1, index + glyphs.length);
+}
+
 /** Replaces word `index` by `glyph`; null when refused (see flowEdit) or the index is out of range. */
 export function replaceWord(page: Page, obj: TextObject, index: number, glyph: InkGlyph): FlowEdit | null {
-  const items = obj.items;
-  if (!Number.isInteger(index) || index < 0 || index >= items.length) return null;
-  return flowEdit(page, obj, [...items.slice(0, index), glyph, ...items.slice(index + 1)], index + 1, index + 1);
+  return replaceWithWords(page, obj, index, [glyph]);
 }

@@ -49,6 +49,14 @@ function letter(ch: string, x: number, base: number, h: number): P[][] {
   }
 }
 
+/** A stroke through the given points (zone coordinates). */
+export const strokeOf = (pts: P[], width = 4): Stroke => toStroke(pts, width);
+
+/** A straight stroke from (x0, y0) to (x1, y1). */
+export function bar(x0: number, y0: number, x1: number, y1: number): Stroke {
+  return toStroke(line([x0, y0], [x1, y1]));
+}
+
 /** A word written in the zone: letters left to right from x0. */
 export function word(text: string, opts: { x0?: number; base?: number; h?: number; width?: number } = {}): Stroke[] {
   const { x0 = 20, base = 150, h = 50, width = 4 } = opts;

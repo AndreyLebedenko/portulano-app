@@ -1,7 +1,7 @@
-// Text focus (Р-6.6, Р-5.4, М-12): pen input in the handwriting zone, the pause
-// that turns the zone strokes into a word, normalization and putting the word into
-// the flow as one step of the block's history: at the cursor, or in place of the
-// selected word. A pen TAP on the block moves the cursor or selects a word (step
+// Text focus (Р-6.6, Р-5.4, М-12): pen input in the handwriting zone, the pause (or a
+// space dash) that ends a pass, its split into words (model/wordSplit.ts), their
+// normalization and putting them into the flow as ONE step of the block's history: at
+// the cursor, or in place of the selected word. A pen TAP on the block moves the cursor or selects a word (step
 // 3.2; the hit rule is pure, model/textCursor.ts); the pen elsewhere outside the
 // zone does nothing. Camera and framing are pure functions in view/layout.ts;
 // drawing is in textFocusView.ts.
@@ -9,19 +9,23 @@
 import { ActiveStroke } from '../ink/activeStroke';
 import { Tool, type Stroke } from '../ink/stroke';
 import type { InputPoint } from '../input/types';
-import { FlowEdit, deleteWord, insertWord, replaceWord } from '../model/edits';
+import { FlowEdit, deleteWord, insertWords, replaceWithWords } from '../model/edits';
 import type { Command } from '../model/history';
-import { normalizeWord } from '../model/inkNormalize';
+import { normalizeWord, type ZoneMetrics } from '../model/inkNormalize';
 import { cursorSpot, flowRight, startsWrappedLine, tapTarget, wordRect, type Cursor } from '../model/textCursor';
 import { LINE_HEIGHT } from '../model/textFlow';
 import type { TextObject } from '../model/textObject';
-import { WordPause } from '../model/wordPause';
+import { WordPause, WORD_PAUSE_MS } from '../model/wordPause';
+import { isSpaceDash, splitWords } from '../model/wordSplit';
 import { rectContains, type Camera, type Rect, type Vec } from '../view/camera';
 import { ZONE_BASELINE, ZONE_X_HEIGHT } from '../view/layout';
 import { CONSUMED, toLocal, type PenGesture, type PenHost } from './penTools';
 import { drawLiveStroke, rectToScreen } from './render';
 import { COLORS } from './scene';
-import { drawCursor, drawInputZone, drawWordSelection } from './textFocusView';
+import { DASH_ALPHA, drawCursor, drawInputZone, drawWordSelection } from './textFocusView';
+
+/** Guides of the zone for normalization and for telling the space dash from ink. */
+const ZONE: ZoneMetrics = { baseline: ZONE_BASELINE, xHeight: ZONE_X_HEIGHT };
 
 /** Pen in the zone: colour and width (screen px; normalization scales it with the word). */
 export const ZONE_PEN = { color: COLORS[0], widthPx: 5 } as const;
@@ -61,8 +65,14 @@ class ZoneStroke implements PenGesture {
 
   drawActive(ctx: CanvasRenderingContext2D): void {
     const c = this.cam;
-    const pts = this.stroke.renderPoints().map((p) => ({ ...p, x: p.x + c.x, y: p.y + c.y }));
+    const local = this.stroke.renderPoints();
+    const pts = local.map((p) => ({ ...p, x: p.x + c.x, y: p.y + c.y }));
+    // A stroke that already is a space dash is shown faint: it will not be ink.
+    const dash = isSpaceDash({ tool: Tool.Pen, ...ZONE_PEN, width: ZONE_PEN.widthPx, quantStep: 1, points: [...local] }, ZONE);
+    ctx.save();
+    if (dash) ctx.globalAlpha *= DASH_ALPHA;
     drawLiveStroke(ctx, pts, ZONE_PEN.widthPx, ZONE_PEN.color, this.simulate);
+    ctx.restore();
   }
 }
 
@@ -109,7 +119,7 @@ export class TextFocus {
     pause?: (onWord: (strokes: Stroke[]) => void) => WordPause,
   ) {
     const onWord = (s: Stroke[]) => this.commit(s);
-    this.pause = pause ? pause(onWord) : new WordPause(onWord);
+    this.pause = pause ? pause(onWord) : new WordPause(onWord, undefined, WORD_PAUSE_MS, (s) => isSpaceDash(s, ZONE));
   }
 
   get block(): TextObject | null {
@@ -250,20 +260,25 @@ export class TextFocus {
     this.stateChanged();
   }
 
+  /**
+   * One pass of the zone ends: its words (split by gaps and by the dash, each normalized
+   * "as written") go in as ONE step, in order, at the cursor or in place of the selected
+   * word; the cursor stands after the last one. A pass without ink (only a dash) does nothing.
+   */
   private commit(strokes: Stroke[]): void {
     const obj = this.obj;
-    const n = normalizeWord(strokes, { baseline: ZONE_BASELINE, xHeight: ZONE_X_HEIGHT });
+    const glyphs = splitWords(strokes, ZONE).flatMap((w) => normalizeWord(w, ZONE)?.glyph ?? []);
     this.host.redrawMain();
-    if (!obj || !n) return;
+    if (!obj || glyphs.length === 0) return;
     const sel = this.selectedIndex;
     const at = sel ?? this.cursorIndex;
-    const cmd = sel !== null ? replaceWord(this.host.page, obj, sel, n.glyph) : insertWord(this.host.page, obj, at, n.glyph);
+    const cmd = sel !== null ? replaceWithWords(this.host.page, obj, sel, glyphs) : insertWords(this.host.page, obj, at, glyphs);
     if (!cmd) {
-      this.host.toast(`Слово не вставлено: страница не больше ${this.host.ceilingText}`);
+      this.host.toast(`${glyphs.length > 1 ? 'Фраза не вставлена' : 'Слово не вставлено'}: страница не больше ${this.host.ceilingText}`);
       return;
     }
     this.selected = null;
-    this.cursor = { index: at + 1, lineStart: false };
+    this.cursor = { index: at + glyphs.length, lineStart: false };
     this.host.record(cmd, obj);
     this.stateChanged();
     this.wordAdded(obj, this.cursorLineRect(obj));
@@ -279,7 +294,7 @@ export class TextFocus {
   draw(ctx: CanvasRenderingContext2D, mix: number): void {
     const obj = this.obj;
     if (!obj) return;
-    drawInputZone(ctx, this.zone(), this.pause.strokes, mix);
+    drawInputZone(ctx, this.zone(), this.pause.strokes, mix, (s) => isSpaceDash(s, ZONE));
     if (obj.broken) return;
     const cam = this.host.pageCam;
     const b = obj.bounds;

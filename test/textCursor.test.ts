@@ -18,7 +18,7 @@ import { TextObject } from '../src/model/textObject';
 import { WORD_PAUSE_MS } from '../src/model/wordPause';
 import { PEN_TAP_SLOP_PX, TextFocus } from '../src/app/textFocus';
 import type { PenHost } from '../src/app/penTools';
-import { ZONE_BASELINE, ZONE_H } from '../src/view/layout';
+import { ZONE_BASELINE, ZONE_H, ZONE_X_HEIGHT } from '../src/view/layout';
 import { word } from './helpers/handwriting';
 
 /** A glyph of `count` strokes and an exact width; `tag` makes every stroke of the word different (y of the first point). */
@@ -396,8 +396,9 @@ describe('TextFocus: cursor, selection, delete, replace', () => {
     g!.up();
   }
 
-  function write(tf: TextFocus, text = 'ono') {
-    for (const s of word(text)) {
+  /** `h`: the x-height the word is written at (the zone guides' is ZONE_X_HEIGHT; a word written twice as large splits at its gaps, step 3.3). */
+  function write(tf: TextFocus, text = 'ono', h = 50) {
+    for (const s of word(text, { h })) {
       const pts = s.points.map((p) => pt(p.x, p.y + zone.y + ZONE_BASELINE - 150, p.t));
       const g = tf.down([pts[0]!])!;
       g.move(pts.slice(1), []);
@@ -433,7 +434,7 @@ describe('TextFocus: cursor, selection, delete, replace', () => {
     expect(log[0]!.scope).toBe(t);
     expect(lines).toHaveLength(1); // the app scrolls the cursor's line into view
     // The next word follows the first one.
-    write(tf, 'dolly');
+    write(tf, 'dolly', ZONE_X_HEIGHT);
     vi.advanceTimersByTime(WORD_PAUSE_MS);
     expect(fresh(t, old)).toEqual([1, 2]);
     expect(tf.cursorIndex).toBe(3);
@@ -639,7 +640,7 @@ describe('TextFocus: cursor, selection, delete, replace', () => {
     expect(tf.cursorIndex).toBe(1);
     tap(tf, 60);
     expect(tf.selectedIndex).toBe(0);
-    write(tf, 'dolly'); // wider than 140? the replacement is one word on one line: allowed
+    write(tf, 'dolly', ZONE_X_HEIGHT); // wider than 140? the replacement is one word on one line: allowed
     vi.advanceTimersByTime(WORD_PAUSE_MS);
     expect(t.items).toHaveLength(1);
     expect(t.items[0]).not.toEqual(mk(1, 1, 140)); // replaced: the height did not grow
