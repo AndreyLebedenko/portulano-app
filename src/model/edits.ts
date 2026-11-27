@@ -4,9 +4,12 @@
 // (null when nothing changed or the edit was refused).
 
 import { translateStroke, type Stroke } from '../ink/stroke';
-import type { Rect } from '../view/camera';
+import type { Rect, Vec } from '../view/camera';
 import type { CanvasObject } from './canvasObject';
+import { entryBounds, pasteItems, type ClipboardEntry } from './clipboard';
 import { StrokesEdit, type Command, type History, type StrokeLayer } from './history';
+import { decodeInk } from '../ink/codec';
+import { reviveObject } from './objectKinds';
 import type { Block, Page } from './page';
 import { LINE_HEIGHT, NEW_TEXT_W, type FlowItem, type InkGlyph } from './textFlow';
 import type { TextObject } from './textObject';
@@ -46,6 +49,34 @@ export function createText(page: Page, c: { x: number; y: number }): { obj: Text
 export function deleteBlock(page: Page, obj: Block): Command {
   page.deleteObject(obj);
   return { target: obj.id, undo: () => page.restoreObject(obj), redo: () => page.deleteObject(obj) };
+}
+
+/**
+ * Pastes the blocks of a clipboard entry as new ones with their top-left corner (the corner of
+ * their common rectangle) at `at`: new ids, z above everything, content byte for byte the same
+ * (clipboard.ts). ONE command: undo takes them all off the page, redo brings them back. Null
+ * when the entry holds no live block or the page would grow past the ceiling (nothing changes then).
+ */
+export function pasteBlocks(page: Page, entry: ClipboardEntry, at: Vec): { objs: Block[]; cmd: Command } | null {
+  const b = entryBounds(entry);
+  if (!b) return null;
+  const dx = at.x - b.x;
+  const dy = at.y - b.y;
+  if (!page.canPlace({ x: at.x, y: at.y, w: b.w, h: b.h })) return null;
+  const env = { errors: [], clock: page.clock, decode: decodeInk, measure: page.measure };
+  const items = pasteItems(entry, { makeId: page.makeId, z: page.nextZ(), now: page.clock(), dx, dy });
+  const objs = items.map((i) => reviveObject(i.record, { ink: i.ink, flow: i.flow }, env));
+  for (const o of objs) page.adopt(o);
+  const first = objs[0]!;
+  return {
+    objs,
+    cmd: {
+      target: first.id,
+      targets: objs.map((o) => o.id),
+      undo: () => objs.forEach((o) => page.deleteObject(o)),
+      redo: () => objs.forEach((o) => page.restoreObject(o)),
+    },
+  };
 }
 
 /** Moves the block (content and contentHash unchanged). */

@@ -7,9 +7,10 @@ import type { Stroke } from '../ink/stroke';
 import type { Rect } from '../view/camera';
 import { AnnotationLayer } from './annotations';
 import { CanvasObject } from './canvasObject';
-import { flowKey, parseFlow } from './flowFormat';
+import { flowKey } from './flowFormat';
 import { BLOCK_SIZE, MAX_PAGE_SIDE, canPlace, pageBoundsOf } from './growth';
 import { newId } from './ids';
+import { reviveObject, type ReviveEnv } from './objectKinds';
 import { OBJECT_KINDS, type ObjectRecord } from './pageObject';
 import { NEW_TEXT_W, approxTextWidth, heightForLines, type MeasureText } from './textFlow';
 import { TextObject } from './textObject';
@@ -76,7 +77,8 @@ function rect(v: unknown, what: string): Rect {
   return r;
 }
 
-function record(v: unknown, i: number): ObjectRecord {
+/** An object record read from untrusted JSON (a manifest, a clipboard entry); throws `manifest: …` when it is not one. */
+export function parseObjectRecord(v: unknown, i: number): ObjectRecord {
   if (typeof v !== 'object' || v === null) fail(`objects[${i}] must be an object`);
   const o = v as Record<string, unknown>;
   const kind = str(o.kind, `objects[${i}].kind`);
@@ -108,7 +110,7 @@ export function parseManifest(json: string): PageManifest {
   // links: added in step 2; older manifests have none.
   if (o.links !== undefined && !Array.isArray(o.links)) fail('links must be an array');
   if (Array.isArray(o.links) && o.links.length !== 0) fail('links must be empty in schema 1');
-  const objects = o.objects.map(record);
+  const objects = o.objects.map(parseObjectRecord);
   const ids = new Set<string>();
   for (const r of objects) {
     if (ids.has(r.id)) fail(`duplicate object id ${r.id}`);
@@ -155,8 +157,8 @@ export class Page {
 
   constructor(
     init: PageInit,
-    private readonly clock: () => number = Date.now,
-    private readonly makeId: () => string = () => newId(),
+    readonly clock: () => number = Date.now,
+    readonly makeId: () => string = () => newId(),
   ) {
     this.pageId = init.pageId;
     this.projectId = init.projectId;
@@ -212,8 +214,16 @@ export class Page {
     return undefined;
   }
 
-  private nextZ(): number {
+  /** z above every object of the page (deleted ones too: undo may bring them back). */
+  nextZ(): number {
     return this.objects.reduce((m, o) => Math.max(m, o.z + 1), 0);
+  }
+
+  /** Adds an object built elsewhere (pasted); its id must be new. The caller checks the ceiling (canPlace). */
+  adopt(obj: Block): void {
+    if (this.find(obj.id)) throw new Error(`object ${obj.id} is already on the page`);
+    this.objects.push(obj);
+    this.invalidate();
   }
 
   /** New empty canvas; null if it would grow the page past the ceiling. */
@@ -290,27 +300,8 @@ export class Page {
     measure: MeasureText = approxTextWidth,
   ): Page {
     const m = s.manifest;
-    const objects: Block[] = [];
-    for (const r of m.objects) {
-      if (r.kind === 'text') {
-        objects.push(textFromStored(r, s, errors, clock, decode, measure));
-        continue;
-      }
-      if (r.kind !== 'canvas') throw new Error(`object kind "${r.kind}" is not supported yet`);
-      const bytes = s.inks.get(r.id);
-      let strokes: CanvasObject['strokes'] = [];
-      let broken: string | undefined;
-      if (bytes) {
-        try {
-          strokes = decode(bytes);
-        } catch (e) {
-          broken = String(e);
-          errors.push(`Блок ${r.id}: не удалось прочитать .ink (${broken})`);
-        }
-      }
-      const init = { id: r.id, bounds: r.bounds, z: r.z, updatedAt: r.updatedAt, strokes, encoded: bytes, broken };
-      objects.push(new CanvasObject(r.deletedAt === undefined ? init : { ...init, deletedAt: r.deletedAt }, clock));
-    }
+    const env: ReviveEnv = { errors, clock, decode, measure };
+    const objects: Block[] = m.objects.map((r) => reviveObject(r, { ink: s.inks.get(r.id), flow: s.inks.get(flowKey(r.id)) }, env));
     let annotations = new AnnotationLayer();
     const ab = s.inks.get(ANNOTATIONS_KEY);
     if (ab) {
@@ -329,22 +320,3 @@ export class Page {
   }
 }
 
-
-/**
- * A text block from its stored .ink and flow. Both missing: an empty block. Either
- * undecodable, or the two not matching: read-only, both byte strings kept.
- */
-function textFromStored(r: ObjectRecord, s: StoredPage, errors: string[], clock: () => number, decode: (bytes: Uint8Array) => Stroke[], measure: MeasureText): TextObject {
-  const ink = s.inks.get(r.id);
-  const flow = s.inks.get(flowKey(r.id));
-  const base = { id: r.id, bounds: r.bounds, z: r.z, updatedAt: r.updatedAt, encodedInk: ink, encodedFlow: flow };
-  const init = r.deletedAt === undefined ? base : { ...base, deletedAt: r.deletedAt };
-  if (!ink && !flow) return new TextObject(init, clock, measure);
-  try {
-    const items = parseFlow(flow ?? new Uint8Array(), ink ? decode(ink) : []);
-    return new TextObject({ ...init, items }, clock, measure);
-  } catch (e) {
-    errors.push(`Текстовый блок ${r.id}: не удалось прочитать содержимое (${String(e)})`);
-    return new TextObject({ ...init, broken: String(e) }, clock, measure);
-  }
-}

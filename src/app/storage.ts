@@ -2,7 +2,7 @@
 // Database `idealog`:
 //   pages — key pageId → manifest JSON string (the future manifest.json);
 //   ink   — key `<pageId>/<objectId>` and `<pageId>/annotations` → .ink bytes (ArrayBuffer);
-//   meta  — deviceId, user/test page ids, migration flag.
+//   meta  — deviceId, user/test page ids, migration flag, the show, the clipboard.
 // The step-0 database `idealog-proto` is only read (for the one-time transfer) and never deleted.
 
 import { parseManifest, serializeManifest, type StoredPage } from '../model/page';
@@ -29,6 +29,8 @@ export const MetaKey = {
   show: 'show',
   /** Push presentation: the owner key of the relay, pasted once by the author (showStore.ts); never leaves the device except to the relay. */
   showOwnerKey: 'showOwnerKey',
+  /** Clipboard of the app (step 10.1): the last copied content as bytes (clipboardStore.ts); absent or unreadable: empty. */
+  clipboard: 'clipboard',
 } as const;
 
 export function inkKey(pageId: string, sub: string): string {

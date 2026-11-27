@@ -3,6 +3,7 @@
 // pen tap moves the cursor / selects a word; "Удалить слово" while a word is selected;
 // "Клавиатура" raises the on-screen keyboard, step 3.5). Outside focus: the page toolbar (Р-6.10, Р-5.5): select,
 // quick pen, eraser, new canvas, new text, plus width and colour for annotations.
+// The page panel also has "Вставить" (only while the clipboard holds a block, step 10.1).
 // All end with "Отменить" / "Повторить" (disabled when there is nothing to undo/redo).
 
 import { crumbLabel, type Crumb, type Breadcrumbs } from '../view/breadcrumbs';
@@ -66,6 +67,8 @@ export interface UndoActions {
   deleteWord: () => void;
   /** Text panel: show / hide the on-screen keyboard. */
   keyboard: () => void;
+  /** Page panel: "Вставить" the block of the clipboard (step 10.1). */
+  paste: () => void;
 }
 
 function undoButtons(bar: HTMLElement, a: UndoActions): { undo: HTMLButtonElement; redo: HTMLButtonElement } {
@@ -89,6 +92,7 @@ export class Toolbars {
   private readonly history: { undo: HTMLButtonElement; redo: HTMLButtonElement }[];
   private readonly deleteWord: HTMLButtonElement;
   private readonly keyboard: HTMLButtonElement;
+  private readonly paste: HTMLButtonElement;
   private readonly label: HTMLSpanElement;
 
   constructor(
@@ -139,6 +143,11 @@ export class Toolbars {
     this.deleteWord.textContent = 'Удалить слово';
     this.deleteWord.addEventListener('click', undo.deleteWord);
     textbar.appendChild(this.deleteWord);
+    this.paste = document.createElement('button');
+    this.paste.textContent = 'Вставить';
+    this.paste.classList.add('hidden'); // shown only while the clipboard holds a block (update)
+    this.paste.addEventListener('click', undo.paste);
+    pagebar.appendChild(this.paste);
     this.history = [undoButtons(penbar, undo), undoButtons(pagebar, undo), undoButtons(textbar, undo)];
   }
 
@@ -149,7 +158,8 @@ export class Toolbars {
     return (r.height > 0 ? Math.max(0, viewH - r.top) : 0) + BAR_GAP;
   }
 
-  update(mode: BarMode, ready: boolean, canUndo: boolean, canRedo: boolean, wordSelected = false, keyboardOpen = false): void {
+  update(mode: BarMode, ready: boolean, canUndo: boolean, canRedo: boolean, wordSelected = false, keyboardOpen = false, canPaste = false): void {
+    this.paste.classList.toggle('hidden', !canPaste);
     this.deleteWord.disabled = !wordSelected;
     this.keyboard.classList.toggle('on', keyboardOpen);
     this.label.textContent = keyboardOpen ? 'Набор с клавиатуры' : 'Пишите в зоне ввода';

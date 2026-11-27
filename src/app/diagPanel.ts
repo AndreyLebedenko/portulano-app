@@ -28,6 +28,8 @@ export interface DiagState {
   snapshot?: LastSnapshot | null;
   /** The push presentation: the state of the show, "key is set", the last answer of the relay (showControl.diagLines; never the key or the secret). */
   show?: readonly string[];
+  /** The clipboard of the app and the last write to the system one (step 10.1). */
+  clipboard?: string;
 }
 
 const f = (v: number | undefined, digits = 2) => (v === undefined || Number.isNaN(v) ? '—' : v.toFixed(digits));
@@ -51,6 +53,7 @@ export function diagText(now: number, s: DiagState): string {
     `Масштаб страницы: ×${f(s.pageScale, 3)}` + (s.block ? `   внутри блока: ×${f(s.innerScale, 2)}` : ''),
     snapshotLine(s.snapshot ?? null),
     ...(s.show ?? []),
+    ...(s.clipboard ? [s.clipboard] : []),
   ];
   if (s.page) {
     const b = s.page.bounds;

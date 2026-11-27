@@ -2,7 +2,8 @@
 // Rendering of the page is in pageView.ts, previews in previews.ts, panels in
 // toolbars.ts, the minimap in minimapView.ts, loading/saving in session.ts, pen
 // gestures in penTools.ts / selectTool.ts / lassoTool.ts, text focus and its input
-// zone in textFocus.ts, the keyboard of a text block in keyboardInput.ts; logic lives in the pure modules (model/, view/, ink/, input/).
+// zone in textFocus.ts, the keyboard of a text block in keyboardInput.ts, copy and paste of blocks in
+// clipboardController.ts; logic lives in the pure modules (model/, view/, ink/, input/).
 
 import type { Stroke } from '../ink/stroke';
 import { InputLayer } from '../input/dom';
@@ -30,10 +31,13 @@ import {
 import { focusMotion, type Motion } from '../view/focusMotion';
 import { ZONE_H, focusFrame, revealEnd, scrollText, textFocusFrame, workArea, zoneRect, type Insets } from '../view/layout';
 import { centerOn } from '../view/minimap';
+import { ClipboardController } from './clipboardController';
+import { ClipboardStore } from './clipboardStore';
 import { Diagnostics } from './diagnostics';
 import { DiagPanel } from './diagPanel';
 import { KeyboardController } from './keyboardInput';
 import { LassoTool } from './lassoTool';
+import type { ClipboardHost } from './clipboardController';
 import { MinimapView } from './minimapView';
 import { overviewCamera, renderPage } from './pageView';
 import { drawFinishedInWindow, focusGeometry, focusPenGesture } from './focusView';
@@ -42,7 +46,9 @@ import { rectDistance } from './previewPlan';
 import { PreviewManager } from './previews';
 import type { TransferHost } from './pageTransfer';
 import { SelectTool, type SelectHost } from './selectTool';
+import { browserClipboard } from './systemClipboard';
 import { PageSession, TEST_PAGE_TITLE, openTestPage, openUserPage } from './session';
+import { PageStore } from './storage';
 import { ShowUi, createShowControl } from './showUi';
 import { ShowButton, type SnapshotScene } from './snapshot';
 import { TextFocus } from './textFocus';
@@ -109,7 +115,16 @@ export class App {
   /** Undo/redo of the current page (session memory only, Р-6.10). */
   private readonly histories = new Histories();
   private readonly host: SelectHost = this.makeHost();
-  private readonly select = new SelectTool(this.host, $('selbar'));
+  private readonly select = new SelectTool(this.host, $('selbar'), {
+    copy: () => this.clipboard.copy(),
+    cut: () => this.clipboard.cut(),
+    duplicate: () => this.clipboard.duplicate(),
+  });
+  /** Copy, cut, duplicate and paste of blocks (step 10.1); its record is kept on the device. */
+  private readonly clipboard = new ClipboardController(this.makeClipboardHost(), new ClipboardStore(() => PageStore.open()), {
+    system: browserClipboard(),
+    now: () => Date.now(),
+  });
   private readonly lasso = new LassoTool(this.host, $('lassobar'));
   private readonly text = new TextFocus(
     this.host,
@@ -181,10 +196,14 @@ export class App {
       redo: () => this.undoRedo(true),
       deleteWord: () => this.text.deleteSelected(),
       keyboard: () => this.keyboard.toggle(),
+      paste: () => this.clipboard.paste(),
     });
 
     this.resize();
     window.addEventListener('resize', () => this.resize());
+    // Cmd/Ctrl + C, X, V, D of an external keyboard (outside focus; in focus the keys are the field's, step 3.5).
+    document.addEventListener('keydown', (e) => void this.clipboard.key(e));
+    void this.clipboard.load().then(() => this.refreshButtons());
     this.buildUi();
     const flush = () => {
       this.text.finishTyping(); // a word still being typed is saved too
@@ -585,6 +604,30 @@ export class App {
     };
   }
 
+  private makeClipboardHost(): ClipboardHost {
+    const app = this;
+    return {
+      page: () => app.page,
+      focusKind: () => app.focus?.kind === 'text' ? 'text' : app.focus ? 'canvas' : 'page',
+      selected: () => app.select.selected,
+      view: () => {
+        const a = workArea(app.W, app.H, app.bars);
+        const p = toWorld(app.pageCam, { x: a.x, y: a.y });
+        return { x: p.x, y: p.y, w: a.w / app.pageCam.scale, h: a.h / app.pageCam.scale };
+      },
+      deleteSelected: () => app.select.deleteSelected(),
+      record: (cmd) => app.record(cmd),
+      showPasted: (objs) => {
+        app.toolbars.state.pageTool = 'select'; // the pasted block is selected and can be dragged at once
+        app.select.select(objs[objs.length - 1] ?? null);
+        app.updateUi();
+      },
+      toast: (m) => app.toast(m),
+      refresh: () => app.refreshButtons(),
+      ceilingText: CEILING,
+    };
+  }
+
   /** Records an applied edit as one undo step (of the block `scope` or of the page) and saves it. */
   private record(cmd: Command | null, scope?: Block, redraw = true): void {
     if (!cmd) return;
@@ -594,9 +637,10 @@ export class App {
   }
 
   private edited(cmd: Command): void {
-    this.session?.objectChanged(cmd.target);
-    const o = this.page?.find(cmd.target);
-    if (o?.deleted) this.previews.forget(o.id);
+    for (const id of cmd.targets ?? [cmd.target]) {
+      this.session?.objectChanged(id);
+      if (this.page?.find(id)?.deleted) this.previews.forget(id);
+    }
     this.select.validate();
     this.refreshButtons();
   }
@@ -732,7 +776,7 @@ export class App {
   private refreshButtons(): void {
     this.keyboard.sync(); // every change of the typed word (finished by a tap, undo, exit…) passes here
     const h = this.focus ? this.histories.peek(this.focus) : this.histories.page;
-    this.toolbars.update(this.focus?.kind ?? 'page', this.session !== null, h?.canUndo ?? false, h?.canRedo ?? false, this.text.selectedIndex !== null, this.keyboard.softOpen);
+    this.toolbars.update(this.focus?.kind ?? 'page', this.session !== null, h?.canUndo ?? false, h?.canRedo ?? false, this.text.selectedIndex !== null, this.keyboard.softOpen, this.clipboard.canPaste);
   }
 
   private updateUi(): void {
@@ -780,6 +824,7 @@ export class App {
       errors: this.errors,
       snapshot: this.show.last,
       show: this.showControl.diagLines(),
+      clipboard: this.clipboard.diagLine(),
     }),
     checkTarget: () => this.focus ?? this.lastFocused,
     session: () => this.session,

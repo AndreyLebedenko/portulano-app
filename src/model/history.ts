@@ -12,6 +12,8 @@ export const HISTORY_DEPTH = 100;
 export interface Command {
   /** What the command edits: an object id or ANNOTATIONS_KEY (for saving and redraw). */
   readonly target: string;
+  /** A command that edits several objects lists them all (`target` is the first); saving and redraw take them from here. */
+  readonly targets?: readonly string[];
   undo(): void;
   redo(): void;
 }

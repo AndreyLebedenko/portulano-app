@@ -1,5 +1,5 @@
 // "Выбор" tool outside focus (Р-6.10, М-4, М-6): selecting a block, its frame with
-// 8 size handles, the context panel (Фокус, Удалить), moving and resizing with the
+// 8 size handles, the context panel (Фокус, Копировать, Вырезать, Дублировать, Удалить), moving and resizing with the
 // pen. The model is changed once, at pen up, as one history step; during the drag
 // the page is drawn with an override (pageView.ts), so the preview is not rebuilt
 // while moving and is rebuilt after a resize is released. A text block has only
@@ -22,6 +22,13 @@ import { rectToScreen } from './render';
 export const MOVE_SLOP_PX = 4;
 const SELECT_COLOR = '#2f7df6';
 const HANDLE_SIZE_PX = 12;
+
+/** Commands of the selection panel that the clipboard carries out (clipboardController.ts). */
+export interface SelectActions {
+  copy(): void;
+  cut(): void;
+  duplicate(): void;
+}
 
 export interface SelectHost extends PenHost {
   canvasHistory(id: string): History<StrokesEdit> | undefined;
@@ -119,6 +126,7 @@ export class SelectTool {
   constructor(
     private readonly host: SelectHost,
     private readonly bar: HTMLElement,
+    actions?: SelectActions,
   ) {
     const mk = (label: string, onClick: () => void) => {
       const b = document.createElement('button');
@@ -130,6 +138,11 @@ export class SelectTool {
       const o = this._selected;
       if (o) host.enterFocus(o);
     });
+    if (actions) {
+      mk('Копировать', () => actions.copy());
+      mk('Вырезать', () => actions.cut());
+      mk('Дублировать', () => actions.duplicate());
+    }
     mk('Удалить', () => this.deleteSelected());
   }
 
@@ -188,7 +201,8 @@ export class SelectTool {
     return this.drag;
   }
 
-  private deleteSelected(): void {
+  /** Deletes the selected block as one history step ("Удалить", and the second half of "Вырезать"). */
+  deleteSelected(): void {
     const o = this._selected;
     if (!o) return;
     this.clear();
