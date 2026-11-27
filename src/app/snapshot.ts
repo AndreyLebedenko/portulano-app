@@ -194,7 +194,7 @@ export interface LastSnapshot {
   bytes: number;
   drawMs: number;
   encodeMs: number;
-  delivery: Delivery['kind'] | 'failed';
+  delivery: Delivery['kind'] | 'failed' | 'relay';
   note?: string;
 }
 
@@ -202,7 +202,7 @@ export interface LastSnapshot {
 export function snapshotLine(s: LastSnapshot | null): string {
   if (!s) return 'Последний кадр: нет';
   const kb = (s.bytes / 1024).toFixed(1);
-  const how = { shared: 'отдан в «Поделиться»', downloaded: 'скачан', cancelled: 'отменён', failed: 'не удался' }[s.delivery];
+  const how = { shared: 'отдан в «Поделиться»', downloaded: 'скачан', cancelled: 'отменён', failed: 'не удался', relay: 'для реле (см. строку показа)' }[s.delivery];
   const time = `рисование ${Math.round(s.drawMs)} мс + PNG ${Math.round(s.encodeMs)} мс`;
   return `Последний кадр: ${s.width}×${s.height} px, ${kb} КБ, ${time}; ${how}${s.note ? ` (${s.note})` : ''}`;
 }
@@ -212,6 +212,10 @@ export class ShowButton {
   private busy = false;
   last: LastSnapshot | null = null;
 
+  /**
+   * `onTap`: what a tap does (step 9.3: the menu of the show, or a frame to the relay). Without it a tap
+   * takes the frame and hands it to the system "Поделиться" / the download (step 9.1, `show()`).
+   */
   constructor(
     private readonly button: HTMLButtonElement,
     private readonly scene: () => SnapshotScene | null,
@@ -219,20 +223,46 @@ export class ShowButton {
     private readonly done: () => void,
     private readonly env: SnapshotEnv = domEnv,
     private readonly delivery: () => DeliveryEnv = browserDelivery,
+    onTap?: () => void,
   ) {
-    button.addEventListener('click', () => void this.show());
+    button.addEventListener('click', () => (onTap ? onTap() : void this.show()));
   }
 
   setVisible(v: boolean): void {
     this.button.classList.toggle('hidden', !v);
   }
 
-  async show(): Promise<void> {
+  /** One job at a time; a failure is reported and remembered for the diagnostics. */
+  private async run<T>(job: (scene: SnapshotScene) => Promise<T>): Promise<T | null> {
     const scene = this.scene();
-    if (this.busy || !scene) return;
+    if (this.busy || !scene) return null;
     this.busy = true;
     this.button.disabled = true;
     try {
+      return await job(scene);
+    } catch (e) {
+      this.report(`Кадр не получился: ${e instanceof Error ? e.message : String(e)}`);
+      this.last = { at: new Date(), name: '', width: 0, height: 0, bytes: 0, drawMs: 0, encodeMs: 0, delivery: 'failed', note: String(e) };
+      return null;
+    } finally {
+      this.busy = false;
+      this.button.disabled = false;
+      this.done();
+    }
+  }
+
+  /** The frame of the screen as a PNG for the relay; null when there is nothing to show or it could not be made (reported). */
+  capture(): Promise<Blob | null> {
+    return this.run(async (scene) => {
+      const snap = await takeSnapshot(scene, this.env);
+      this.last = { at: new Date(), name: '', width: snap.width, height: snap.height, bytes: snap.blob.size, drawMs: snap.drawMs, encodeMs: snap.encodeMs, delivery: 'relay' };
+      return snap.blob;
+    });
+  }
+
+  /** Takes the frame and hands it to the system "Поделиться" or downloads it (step 9.1). */
+  async show(): Promise<void> {
+    await this.run(async (scene) => {
       const snap = await takeSnapshot(scene, this.env);
       const at = new Date();
       const file = new File([snap.blob], snapshotFileName(at), { type: 'image/png' });
@@ -240,13 +270,6 @@ export class ShowButton {
       this.last = { at, name: file.name, width: snap.width, height: snap.height, bytes: file.size, drawMs: snap.drawMs, encodeMs: snap.encodeMs, delivery: d.kind };
       if (d.kind === 'downloaded' && d.reason) this.last.note = `«Поделиться» не сработало: ${d.reason}`;
       this.report(d.kind === 'cancelled' ? 'Отправка кадра отменена' : d.kind === 'shared' ? 'Кадр отдан' : `Кадр скачан: ${file.name}`);
-    } catch (e) {
-      this.report(`Кадр не получился: ${e instanceof Error ? e.message : String(e)}`);
-      this.last = { at: new Date(), name: '', width: 0, height: 0, bytes: 0, drawMs: 0, encodeMs: 0, delivery: 'failed', note: String(e) };
-    } finally {
-      this.busy = false;
-      this.button.disabled = false;
-      this.done();
-    }
+    });
   }
 }

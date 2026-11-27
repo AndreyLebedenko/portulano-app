@@ -43,6 +43,7 @@ import { PreviewManager } from './previews';
 import type { TransferHost } from './pageTransfer';
 import { SelectTool, type SelectHost } from './selectTool';
 import { PageSession, TEST_PAGE_TITLE, openTestPage, openUserPage } from './session';
+import { ShowUi, createShowControl } from './showUi';
 import { ShowButton, type SnapshotScene } from './snapshot';
 import { TextFocus } from './textFocus';
 import { Toast, Toolbars, initialTools, renderCrumbs } from './toolbars';
@@ -120,13 +121,33 @@ export class App {
   private readonly keyboard = new KeyboardController({
     target: this.text,
     layout: (open, height) => this.keyboardLayout(open, height),
-    keepFocus: [$('work'), $('textbar'), $('show')],
+    keepFocus: [$('work'), $('textbar'), $('show'), $('show-info')],
   });
 
   private readonly previews = new PreviewManager();
   private previewVersion = 0;
-  /** "Показать": the screenshot of the content on the screen (snapshot.ts); redraws the screen after it only to free outline caches. */
-  private readonly show = new ShowButton($('show') as HTMLButtonElement, () => this.snapshotScene(), (m) => this.toast(m), () => (this.mainDirty = true));
+  /**
+   * "Показать": the screenshot of the content on the screen (snapshot.ts); redraws the screen after it only to free outline caches.
+   * A tap goes to the push presentation (showControl.ts): the menu of the show, or the frame to the relay during a show.
+   */
+  private readonly show = new ShowButton(
+    $('show') as HTMLButtonElement,
+    () => this.snapshotScene(),
+    (m) => this.toast(m),
+    () => (this.mainDirty = true),
+    undefined,
+    undefined,
+    () => void this.showControl.tap(),
+  );
+  private readonly showControl = createShowControl(
+    new ShowUi({
+      info: $('show-info') as HTMLButtonElement,
+      forget: $('forget-key') as HTMLButtonElement,
+      toast: (m) => this.toast(m),
+      dialogClosed: () => this.keyboard.reclaim(),
+    }),
+    this.show,
+  );
   private readonly minimap: MinimapView;
   private mainDirty = true;
   private activeDirty = false;
@@ -758,6 +779,7 @@ export class App {
       extra: this.diagExtra(),
       errors: this.errors,
       snapshot: this.show.last,
+      show: this.showControl.diagLines(),
     }),
     checkTarget: () => this.focus ?? this.lastFocused,
     session: () => this.session,

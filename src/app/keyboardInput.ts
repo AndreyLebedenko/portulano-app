@@ -34,6 +34,11 @@ export const FIELD_ATTRS: Readonly<Record<string, string>> = {
 
 type Mode = 'off' | 'external' | 'soft';
 
+/** Another field of the page has the focus (a dialog asked the author to type something). */
+function isOtherInput(a: Element | null): boolean {
+  return a instanceof HTMLInputElement || a instanceof HTMLTextAreaElement;
+}
+
 export interface KeyboardHooks {
   target: TypingTarget;
   /** The on-screen keyboard opened (height in px), changed height, or closed (`open` false). */
@@ -124,6 +129,11 @@ export class KeyboardController {
     if (wasSoft) this.hooks.layout(false, 0);
   }
 
+  /** A dialog that had the focus is closed: an external keyboard types into the field again. */
+  reclaim(): void {
+    if (this.mode === 'external' && document.activeElement !== this.el) this.focusField();
+  }
+
   /** The "Клавиатура" button. Must run inside the tap itself: iOS raises the keyboard only for a focus made there. */
   toggle(): void {
     if (this.mode === 'soft') this.closeSoft();
@@ -171,6 +181,7 @@ export class KeyboardController {
     if (this.busy || this.mode === 'off') return;
     setTimeout(() => {
       if (this.mode === 'off' || document.activeElement === this.el) return;
+      if (isOtherInput(document.activeElement)) return; // a dialog of the app (the owner key of the show) has the focus: leave it be, `reclaim` follows
       if (this.mode === 'soft') this.closeSoft();
       else this.focusField();
     }, 0);

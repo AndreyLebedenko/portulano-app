@@ -104,7 +104,7 @@ export interface RelayClient {
   createShow(ownerKey: string): Promise<ShowInfo>;
   sendFrame(id: string, secret: string, png: Blob | Uint8Array | ArrayBuffer): Promise<{ n: number; t: number }>;
   listFrames(id: string): Promise<FrameList>;
-  /** Address of a frame image (for <img>, opening and downloading). */
+  /** Address of a frame image (for <img>, opening and downloading). Throws RelayError('not_configured') when the build has no relay address (never a relative path). */
   frameUrl(id: string, n: number): string;
   /** Ends the show and deletes its frames. A show that is already gone counts as ended (no error). */
   endShow(id: string, secret: string): Promise<void>;
@@ -118,6 +118,9 @@ export function relayBaseUrl(env: { VITE_RELAY_URL?: string; DEV?: boolean } = i
   if (set) return set.replace(/\/+$/, '');
   return env.DEV ? 'http://localhost:8787' : '';
 }
+
+/** How long the relay keeps a show after its last frame (relay/src/config.ts SHOW_TTL_MS): the app counts the expiry of a show with it. */
+export const SHOW_TTL_MS = 24 * 60 * 60 * 1000;
 
 const DEFAULT_POLL_MS = 5000;
 const DEFAULT_BACKOFF_MS = [1000, 2000, 4000, 8000, 15000, 30000];
@@ -204,6 +207,7 @@ export function createRelayClient(options: RelayClientOptions = {}): RelayClient
     },
 
     frameUrl(id, n) {
+      if (!base) throw new RelayError('not_configured');
       return `${base}/shows/${enc(id)}/frames/${n}`;
     },
 

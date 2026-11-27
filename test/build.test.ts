@@ -51,6 +51,38 @@ describe('production build', () => {
     for (const r of refs) expect(swPrecache(), r).toContain(r);
   });
 
+  it('the page of viewers (view.html, step 9.3) is in the build with its own small bundle, relative URLs, all of it precached', () => {
+    expect(files).toContain('view.html');
+    const html = readText(`${out}/view.html`);
+    const refs = [...html.matchAll(/(?:href|src)="([^"]+)"/g)].map((m) => m[1]!.replace(/^\.\//, ''));
+    expect(refs.some((r) => /^assets\/view-.+\.js$/.test(r))).toBe(true);
+    for (const r of refs) {
+      expect(r, r).not.toMatch(/^\/|^https?:/);
+      expect(swPrecache(), r).toContain(r);
+    }
+    expect(swPrecache()).toContain('view.html');
+  });
+
+  it('the page of viewers carries none of the editor: it does not load the entry script of the app, and its scripts are small', () => {
+    const scripts = (page: string) =>
+      [...readText(`${out}/${page}`).matchAll(/(?:src|href)="\.\/(assets\/[^"]+\.js)"/g)].map((m) => m[1]!);
+    const app = scripts('index.html');
+    const view = scripts('view.html');
+    expect(app.length).toBeGreaterThan(0);
+    expect(view.length).toBeGreaterThan(0);
+    for (const f of app.filter((a) => /^assets\/main-/.test(a))) expect(view).not.toContain(f);
+    const bytes = view.reduce((n, f) => n + readText(`${out}/${f}`).length, 0);
+    expect(bytes).toBeLessThan(30_000); // the app's own script is about 150 000
+    // None of the editor's modules: the strokes library, the camera, the page model.
+    for (const f of view) expect(readText(`${out}/${f}`), f).not.toMatch(/perfect-freehand|getCoalescedEvents|whiteboard-shell/);
+  });
+
+  it('the address of the relay comes into the production build from .env.production (npm run deploy needs no variable)', () => {
+    const all = files.filter((f) => f.endsWith('.js')).map((f) => readText(`${out}/${f}`)).join(' ');
+    expect(all).toContain('https://portulano-relay.andrey-lebedenko.workers.dev');
+    expect(readText(`${projectRoot()}/.env.production`)).toMatch(/^VITE_RELAY_URL=https:\/\/portulano-relay\.andrey-lebedenko\.workers\.dev$/m);
+  });
+
   it('sw.js carries the build version and the template', () => {
     const src = readText(`${out}/${SW_FILE}`);
     expect(src).toMatch(/^const SW_VERSION = ".+";/);

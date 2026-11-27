@@ -26,6 +26,8 @@ export interface DiagState {
   errors: readonly string[];
   /** The last frame of "Показать" (step 9.1). */
   snapshot?: LastSnapshot | null;
+  /** The push presentation: the state of the show, "key is set", the last answer of the relay (showControl.diagLines; never the key or the secret). */
+  show?: readonly string[];
 }
 
 const f = (v: number | undefined, digits = 2) => (v === undefined || Number.isNaN(v) ? '—' : v.toFixed(digits));
@@ -48,6 +50,7 @@ export function diagText(now: number, s: DiagState): string {
     `Превью: ${ps.count} в памяти, ${mb(ps.bytes)} МБ из ${mb(PREVIEW_BUDGET_BYTES)}; в очереди ${ps.queued}${ps.building ? ', строится' : ''}`,
     `Масштаб страницы: ×${f(s.pageScale, 3)}` + (s.block ? `   внутри блока: ×${f(s.innerScale, 2)}` : ''),
     snapshotLine(s.snapshot ?? null),
+    ...(s.show ?? []),
   ];
   if (s.page) {
     const b = s.page.bounds;

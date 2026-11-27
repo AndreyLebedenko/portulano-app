@@ -43,6 +43,10 @@ export default {
     if (response.status === 101) return response; // WebSocket: CORS does not apply
     const out = new Response(response.body, response);
     for (const [k, v] of Object.entries(cors)) out.headers.set(k, v);
+    // The answer depends on the Origin of the request (CORS headers only for an allowed one): every answer says so, also one to a
+    // request without Origin, so a cache never gives an answer stored without CORS headers to a request that has an Origin
+    // (an <img> loaded without CORS and a fetch of the same frame share the immutable cache entry otherwise).
+    if (!/(^|,\s*)Origin\s*(,|$)/i.test(out.headers.get('Vary') ?? '')) out.headers.append('Vary', 'Origin');
     return out;
   },
 } satisfies ExportedHandler<Cloudflare.Env>;

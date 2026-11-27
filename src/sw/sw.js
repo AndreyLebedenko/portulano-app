@@ -26,6 +26,8 @@
 const CACHE_PREFIX = 'whiteboard-shell-';
 const CACHE = CACHE_PREFIX + SW_VERSION;
 const INDEX_URL = new URL('index.html', self.registration.scope).href;
+/** The page of viewers of a push presentation (step 9.3): next to the app, but not the app. */
+const VIEWER_PATH = new URL('view.html', self.registration.scope).pathname;
 // ignoreVary: servers answer with e.g. `Vary: Origin`; a module script (crossorigin,
 // with an Origin header) would then never match the precached response, and the app
 // would not start offline. The shell files do not depend on request headers.
@@ -136,6 +138,8 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin || !req.url.startsWith(self.registration.scope)) return;
   if (req.mode === 'navigate') {
+    // The page of viewers is not the app and needs the network anyway: it goes to the network as it is, never replaced by the shell.
+    if (url.pathname === VIEWER_PATH) return;
     // Any page of the app opens the cached shell: works offline and on a cold start.
     event.respondWith(shellResponse(req));
     return;

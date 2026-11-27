@@ -59,27 +59,31 @@ function emptyExceptGit(dir) {
 }
 
 function check(siteDir) {
-  const must = ['index.html', '.nojekyll', 'sw.js', 'manifest.webmanifest'];
+  // view.html: the page of viewers of a push presentation (step 9.3), a second page of the same build.
+  const must = ['index.html', 'view.html', '.nojekyll', 'sw.js', 'manifest.webmanifest'];
   for (const f of must) if (!fs.existsSync(path.join(siteDir, f))) throw new Error(`publish directory has no ${f}`);
   const exists = (rel) => fs.existsSync(path.join(siteDir, ...rel.split('/')));
-  const html0 = fs.readFileSync(path.join(siteDir, 'index.html'), 'utf8');
-  const refs = [...html0.matchAll(/(?:href|src)="([^"]+)"/g)]
-    .map((m) => m[1])
-    .filter((u) => !/^[a-z]+:|^\/\/|^#/i.test(u))
-    .map((u) => u.replace(/^\.\//, '').split(/[?#]/)[0]);
-  const missingRefs = refs.filter((r) => !exists(r));
-  if (missingRefs.length) throw new Error(`index.html refers to files missing from the build: ${missingRefs.join(', ')}`);
+  for (const page of ['index.html', 'view.html']) {
+    const html = fs.readFileSync(path.join(siteDir, page), 'utf8');
+    const refs = [...html.matchAll(/(?:href|src)="([^"]+)"/g)]
+      .map((m) => m[1])
+      .filter((u) => !/^[a-z]+:|^\/\/|^#/i.test(u))
+      .map((u) => u.replace(/^\.\//, '').split(/[?#]/)[0]);
+    const missingRefs = refs.filter((r) => !exists(r));
+    if (missingRefs.length) throw new Error(`${page} refers to files missing from the build: ${missingRefs.join(', ')}`);
+    for (const [, u] of html.matchAll(/(?:href|src)="([^"]+)"/g)) {
+      if (/^\/|^https?:/.test(u)) throw new Error(`${page} has a non-relative URL: ${u}`);
+    }
+  }
   const precache = /const PRECACHE = (\[[\s\S]*?\]);/.exec(fs.readFileSync(path.join(siteDir, 'sw.js'), 'utf8'));
   if (!precache) throw new Error('sw.js has no PRECACHE list');
-  const missingPre = JSON.parse(precache[1]).filter((r) => !exists(r));
+  const list = JSON.parse(precache[1]);
+  const missingPre = list.filter((r) => !exists(r));
   if (missingPre.length) throw new Error(`sw.js precaches files missing from the build: ${missingPre.join(', ')}`);
+  // The viewer page and its files are precached with the rest (the build lists every file); the worker lets its navigation through to the network.
   const m = JSON.parse(fs.readFileSync(path.join(siteDir, 'manifest.webmanifest'), 'utf8'));
   for (const u of [m.start_url, m.scope, ...m.icons.map((i) => i.src)]) {
     if (/^\/|^https?:/.test(u)) throw new Error(`manifest.webmanifest has a non-relative URL: ${u}`);
-  }
-  const html = fs.readFileSync(path.join(siteDir, 'index.html'), 'utf8');
-  for (const [, u] of html.matchAll(/(?:href|src)="([^"]+)"/g)) {
-    if (/^\/|^https?:/.test(u)) throw new Error(`index.html has a non-relative URL: ${u}`);
   }
 }
 

@@ -172,6 +172,20 @@ describe('typed errors', () => {
     expect(calls).toHaveLength(0);
   });
 
+  it('frameUrl without a relay address: an explicit not_configured, never a relative path', () => {
+    const c = createRelayClient({ baseUrl: '', fetch: fakeFetch(emptyRes(200)).fn, WebSocket: null });
+    let caught: unknown;
+    try {
+      c.frameUrl('show-id', 7);
+    } catch (e) {
+      caught = e;
+    }
+    expect(caught).toBeInstanceOf(RelayError);
+    expect((caught as RelayError).kind).toBe('not_configured');
+    // With the address it is still the absolute address of the frame.
+    expect(client(fakeFetch(emptyRes(200)).fn).frameUrl('show-id', 7)).toBe(`${BASE}/shows/show-id/frames/7`);
+  });
+
   it('retryable: the network and 5xx, not the others', () => {
     expect(new RelayError('offline').retryable).toBe(true);
     expect(new RelayError('other', 503).retryable).toBe(true);

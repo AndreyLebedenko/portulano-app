@@ -4,7 +4,7 @@
 // so the site referred to a JS file that no longer existed.
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { buildFiles, commitCount, initBareRepo, makeWorkDir, removeWorkDir, repoFiles, runDeploy, writeBuild } from './helpers/deployHarness.mjs';
+import { breakViewer, buildFiles, commitCount, initBareRepo, makeWorkDir, removeWorkDir, repoFiles, runDeploy, writeBuild } from './helpers/deployHarness.mjs';
 
 let work = '';
 beforeAll(() => {
@@ -59,6 +59,29 @@ describe('deploy', () => {
       const r = runDeploy(bare, broken);
       expect(r.ok).toBe(false);
       expect(r.output).toMatch(/index\.html refers to files missing from the build: assets\/index-HHHHHHHH\.js/);
+      expectPublished(bare, good);
+      expect(commitCount(bare)).toBe(1);
+    } finally {
+      removeWorkDir(dir);
+    }
+  }, 60_000);
+
+  it('the page of viewers (view.html, step 9.3) is checked like the app: absent or referring to a missing file, the build is refused', () => {
+    const dir = makeWorkDir();
+    try {
+      const bare = initBareRepo(dir);
+      const good = writeBuild(dir, 'NNNNNNNN');
+      expect(runDeploy(bare, good).ok).toBe(true);
+      const noView = writeBuild(dir, 'OOOOOOOO');
+      breakViewer(noView, 'remove');
+      const a = runDeploy(bare, noView);
+      expect(a.ok).toBe(false);
+      expect(a.output).toMatch(/publish directory has no view\.html/);
+      const badRef = writeBuild(dir, 'PPPPPPPP');
+      breakViewer(badRef, 'missing-ref');
+      const b = runDeploy(bare, badRef);
+      expect(b.ok).toBe(false);
+      expect(b.output).toMatch(/view\.html refers to files missing from the build: assets\/view-GONE\.js/);
       expectPublished(bare, good);
       expect(commitCount(bare)).toBe(1);
     } finally {

@@ -54,10 +54,20 @@ export function writeBuild(dir, tag, indexRefTag = tag, eol = '\n') {
   fs.mkdirSync(path.join(b, 'assets'), { recursive: true });
   fs.writeFileSync(path.join(b, 'index.html'), `<!doctype html>${eol}<link rel="manifest" href="manifest.webmanifest" />${eol}<script type="module" src="./assets/index-${indexRefTag}.js"></script>${eol}`);
   fs.writeFileSync(path.join(b, 'assets', `index-${tag}.js`), `console.log(${JSON.stringify(tag)});\n`);
-  fs.writeFileSync(path.join(b, 'sw.js'), `const SW_VERSION = "${tag}";\nconst PRECACHE = ["assets/index-${tag}.js","index.html","manifest.webmanifest","icon.png"];\n`);
+  // The page of viewers (step 9.3): a second page of the build with a script of its own.
+  fs.writeFileSync(path.join(b, 'view.html'), `<!doctype html>${eol}<script type="module" src="./assets/view-${tag}.js"></script>${eol}`);
+  fs.writeFileSync(path.join(b, 'assets', `view-${tag}.js`), `console.log("view-" + ${JSON.stringify(tag)});\n`);
+  fs.writeFileSync(path.join(b, 'sw.js'), `const SW_VERSION = "${tag}";\nconst PRECACHE = ["assets/index-${tag}.js","assets/view-${tag}.js","index.html","manifest.webmanifest","icon.png","view.html"];\n`);
   fs.writeFileSync(path.join(b, 'manifest.webmanifest'), JSON.stringify({ start_url: './', scope: './', icons: [{ src: 'icon.png' }] }));
   fs.writeFileSync(path.join(b, 'icon.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
   return b;
+}
+
+/** Breaks the viewer page of a fake build: removes view.html, or makes it refer to a file the build lacks. */
+export function breakViewer(buildDir, how) {
+  const file = path.join(insideTmp(buildDir), 'view.html');
+  if (how === 'remove') fs.rmSync(file);
+  else fs.writeFileSync(file, ['<!doctype html>', '<script type="module" src="./assets/view-GONE.js"></script>', ''].join('\n'));
 }
 
 /** Runs the deploy script against the bare repository; returns { ok, output }. */

@@ -25,6 +25,10 @@ export const MetaKey = {
   testPageVersion: 'testPageVersion',
   /** true once the step-0 data was transferred (never transferred again). */
   protoMigrated: 'protoMigrated',
+  /** Push presentation (step 9.3): the show in progress {id, secret, expiresAt, sent} (showStore.ts); absent or null: no show. */
+  show: 'show',
+  /** Push presentation: the owner key of the relay, pasted once by the author (showStore.ts); never leaves the device except to the relay. */
+  showOwnerKey: 'showOwnerKey',
 } as const;
 
 export function inkKey(pageId: string, sub: string): string {

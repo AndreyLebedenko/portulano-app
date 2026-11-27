@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it, vi } from 'vitest';
-import { CHUNK_BYTES, FRAMES_MAX, FRAME_MAX_BYTES, SHOW_TTL_MS } from '../src/config';
+import { CHUNK_BYTES, CHUNK_KEY_SPAN, FRAMES_MAX, FRAME_MAX_BYTES, FRAME_NUMBER_MAX, SHOW_TTL_MS, checkChunkKeys } from '../src/config';
 import { OWNER, auth, call, connectViewer, createShow, pngBytes, putFrame, sameBytes, stubOf } from './helpers';
 
 const MISSING_ID = 'AAAAAAAAAAAAAAAAAAAAAA'; // well-formed id of a show that does not exist
@@ -406,6 +406,25 @@ describe('CORS', () => {
     expect(res.headers.get('Vary')).toContain('Origin');
   });
 
+  it('frame, list and other answers carry Vary: Origin, with an Origin, without it and from a foreign one', async () => {
+    const show = await createShow();
+    await putFrame(show, pngBytes(500));
+    const paths = [`/shows/${show.id}/frames/1`, `/shows/${show.id}`, `/shows/${show.id}/frames/9`, '/shows/short', '/shows'];
+    for (const path of paths) {
+      for (const origin of [PWA, undefined, 'https://evil.example']) {
+        const res = await call(path, origin ? { headers: { Origin: origin } } : {});
+        expect(res.headers.get('Vary'), `${path} ${origin}`).toMatch(/(^|,\s*)Origin(\s*,|$)/);
+      }
+    }
+    // The frame keeps its long cache, and only the allowed origin gets the allow header.
+    const withOrigin = await call(`/shows/${show.id}/frames/1`, { headers: { Origin: PWA } });
+    expect(withOrigin.headers.get('Cache-Control')).toContain('immutable');
+    expect(withOrigin.headers.get('Access-Control-Allow-Origin')).toBe(PWA);
+    expect((await call(`/shows/${show.id}/frames/1`)).headers.get('Access-Control-Allow-Origin')).toBeNull();
+    // Vary is not written twice where the CORS headers already have it.
+    expect(withOrigin.headers.get('Vary')).toBe('Origin');
+  });
+
   it('preflight from localhost (development): allowed', async () => {
     const res = await call('/shows', { method: 'OPTIONS', headers: { Origin: 'http://localhost:5173', 'Access-Control-Request-Method': 'POST' } });
     expect(res.status).toBe(204);
@@ -461,5 +480,29 @@ describe('routing and logging', () => {
     } finally {
       for (const spy of spies) spy.mockRestore();
     }
+  });
+});
+
+describe('invariant of the part keys (config.ts, checked when the module loads)', () => {
+  const ok = { frameMaxBytes: FRAME_MAX_BYTES, chunkBytes: CHUNK_BYTES, chunkKeySpan: CHUNK_KEY_SPAN, framesMax: FRAMES_MAX };
+
+  it('the real limits satisfy it: the biggest frame has fewer parts than the key span, the frame count fits', () => {
+    expect(() => checkChunkKeys(ok)).not.toThrow();
+    expect(Math.ceil(FRAME_MAX_BYTES / CHUNK_BYTES)).toBeLessThan(CHUNK_KEY_SPAN);
+    expect(FRAMES_MAX).toBeLessThanOrEqual(FRAME_NUMBER_MAX);
+  });
+
+  it('a frame with as many parts as the span is refused (its last part would be the first part of the next frame)', () => {
+    expect(() => checkChunkKeys({ ...ok, frameMaxBytes: CHUNK_BYTES * CHUNK_KEY_SPAN })).toThrow(/parts/);
+    expect(() => checkChunkKeys({ ...ok, frameMaxBytes: CHUNK_BYTES * (CHUNK_KEY_SPAN - 1) })).not.toThrow();
+    expect(() => checkChunkKeys({ ...ok, chunkKeySpan: 5 })).toThrow(/parts/); // 10 MiB in 2 MiB parts = 5 parts, span 5
+    expect(() => checkChunkKeys({ ...ok, chunkBytes: 1024 })).toThrow(/parts/);
+  });
+
+  it('more frames than the route can number, keys beyond exact integers, or non-positive numbers are refused', () => {
+    expect(() => checkChunkKeys({ ...ok, framesMax: FRAME_NUMBER_MAX + 1 })).toThrow(/FRAMES_MAX/);
+    expect(() => checkChunkKeys({ ...ok, framesMax: FRAME_NUMBER_MAX, chunkKeySpan: 2 ** 40 })).toThrow();
+    expect(() => checkChunkKeys({ ...ok, framesMax: 0 })).toThrow(/positive integer/);
+    expect(() => checkChunkKeys({ ...ok, chunkBytes: 1.5 })).toThrow(/positive integer/);
   });
 });

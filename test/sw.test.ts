@@ -145,6 +145,23 @@ describe('service worker (src/sw/sw.js)', () => {
     expect(await js.text()).toBe(`body of ${SCOPE}assets/index-abc.js`);
   });
 
+  it('the page of viewers (view.html, step 9.3) is never replaced by the shell: its navigation goes to the network, online or not', async () => {
+    const sw = runSw('v2');
+    await sw.dispatch('install');
+    const nav = (path: string) => {
+      const r = new Request(SCOPE + path);
+      Object.defineProperty(r, 'mode', { value: 'navigate' });
+      return r;
+    };
+    expect(await sw.dispatch('fetch', { request: nav('view.html') })).toBeUndefined();
+    expect(await sw.dispatch('fetch', { request: nav('view.html?from=qr') })).toBeUndefined();
+    // Any other navigation still opens the app shell (also a path that merely ends alike).
+    for (const path of ['index.html', '', 'some/deep/path', 'sub/view.html', 'view.html.bak']) {
+      const page = (await sw.dispatch('fetch', { request: nav(path) })) as Response;
+      expect(await page.text(), path).toBe(GOOD_INDEX);
+    }
+  });
+
   it('does not intercept other origins, other paths or non-GET requests', async () => {
     const sw = runSw('v2');
     await sw.dispatch('install');
