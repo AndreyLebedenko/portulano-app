@@ -254,15 +254,26 @@ describe('the dash under the baseline', () => {
     expect(tf.cursorIndex).toBe(2);
   });
 
-  it('a dash with no words around it inserts nothing: no step, no toast, nothing left in the zone, a selected word stays selected', () => {
+  it('a dash with no words around it inserts nothing: no step, no toast, nothing left in the zone', () => {
     const { t, tf, log, toasts } = make([mk(1, 100), mk(2, 100)]);
-    const g = tf.down([pt(60, 10)])!; // tap word 0
-    g.up();
-    expect(tf.selectedIndex).toBe(0);
     write(tf, [dash(300, 360)]);
     expect(t.items).toHaveLength(2);
     expect(log).toHaveLength(0);
     expect(toasts).toHaveLength(0);
+    expect(tf.pending).toHaveLength(0);
+    vi.advanceTimersByTime(WORD_PAUSE_MS * 2);
+    expect(log).toHaveLength(0);
+  });
+
+  it('a dash alone with a handwritten word selected that has no ink on one of its sides (step 3.4): no step, one toast, the word stays selected', () => {
+    const { t, tf, log, toasts } = make([mk(1, 100), mk(2, 100)]);
+    const g = tf.down([pt(60, 10)])!; // tap word 0
+    g.up();
+    expect(tf.selectedIndex).toBe(0);
+    write(tf, [dash(300, 360)]); // far right of the 100-wide word: no ink on its right side
+    expect(t.items).toHaveLength(2);
+    expect(log).toHaveLength(0);
+    expect(toasts).toHaveLength(1);
     expect(tf.pending).toHaveLength(0);
     expect(tf.selectedIndex).toBe(0);
     vi.advanceTimersByTime(WORD_PAUSE_MS * 2);

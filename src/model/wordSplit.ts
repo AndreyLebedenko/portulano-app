@@ -13,9 +13,13 @@
 //
 // The words come in x order (left to right), not in the order they were written;
 // inside a word the strokes keep their writing order.
+//
+// Step 3.4 adds the inverse use of the dash: splitGlyph cuts an already inserted word
+// (an InkGlyph, glyph coordinates) at the x of the dashes into several words.
 
-import type { Stroke } from '../ink/stroke';
+import type { InkPoint, Stroke } from '../ink/stroke';
 import type { ZoneMetrics } from './inkNormalize';
+import type { InkGlyph } from './textFlow';
 
 /**
  * A gap between the x intervals of two groups of strokes that separates words, as a
@@ -106,4 +110,107 @@ export function splitWords(strokes: readonly Stroke[], zone: ZoneMetrics): Strok
   }
   words.sort((a, b) => a.minX - b.minX);
   return words.map((w) => w.strokes.sort((a, b) => a.at - b.at).map((it) => it.s));
+}
+
+// ---- Cutting an inserted word (step 3.4) ----------------------------------------
+
+/**
+ * A piece of a stroke cut by a line is dropped when its path is shorter than this many
+ * stroke widths: it is a sliver of the pen cap that the other side's end covers anyway.
+ * A stroke that is shorter than that as a whole (a dot, a short tick) is never cut: it
+ * goes whole to the side its centre lies on.
+ */
+export const SLIVER_WIDTHS = 1;
+
+function lerp(a: number, b: number, k: number): number {
+  return a + (b - a) * k;
+}
+
+/** The point of segment a→b on the vertical line x = `at`: every field of the point is interpolated. */
+function crossing(a: InkPoint, b: InkPoint, at: number): InkPoint {
+  const k = b.x === a.x ? 0 : (at - a.x) / (b.x - a.x);
+  const p: InkPoint = { x: at, y: lerp(a.y, b.y, k), pressure: lerp(a.pressure, b.pressure, k), t: lerp(a.t, b.t, k) };
+  if (a.tiltX !== undefined && b.tiltX !== undefined) p.tiltX = lerp(a.tiltX, b.tiltX, k);
+  if (a.tiltY !== undefined && b.tiltY !== undefined) p.tiltY = lerp(a.tiltY, b.tiltY, k);
+  return p;
+}
+
+const same = (a: InkPoint, b: InkPoint) => a.x === b.x && a.y === b.y;
+
+function pathLength(pts: readonly InkPoint[]): number {
+  let n = 0;
+  for (let i = 1; i < pts.length; i++) n += Math.hypot(pts[i]!.x - pts[i - 1]!.x, pts[i]!.y - pts[i - 1]!.y);
+  return n;
+}
+
+/**
+ * Cuts one stroke by the vertical lines `cuts` (ascending); returns the pieces with
+ * the band each lies in (band k is between cut k-1 and cut k; a point on a cut belongs
+ * to the band on its right). A crossing adds the interpolated point on the line to
+ * both pieces; a piece starts with it, so its time is rebased to 0.
+ */
+function cutStroke(s: Stroke, cuts: readonly number[]): { band: number; stroke: Stroke }[] {
+  const bandOf = (x: number) => cuts.reduce((n, c) => n + (x >= c ? 1 : 0), 0);
+  const pts = s.points;
+  if (pts.length === 0) return [];
+  const centre = (Math.min(...pts.map((p) => p.x)) + Math.max(...pts.map((p) => p.x))) / 2;
+  const whole = (band: number) => [{ band, stroke: s }];
+  if (pathLength(pts) < SLIVER_WIDTHS * s.width) return whole(bandOf(centre));
+  const pieces: { band: number; pts: InkPoint[] }[] = [{ band: bandOf(pts[0]!.x), pts: [pts[0]!] }];
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1]!;
+    const b = pts[i]!;
+    const from = bandOf(a.x);
+    const to = bandOf(b.x);
+    let cur = pieces[pieces.length - 1]!;
+    if (from !== to) {
+      // Cut lines passed by the segment, in the order of travel.
+      const passed = from < to ? Array.from({ length: to - from }, (_, k) => from + k) : Array.from({ length: from - to }, (_, k) => from - 1 - k);
+      for (const k of passed) {
+        const at = crossing(a, b, cuts[k]!);
+        if (!same(cur.pts[cur.pts.length - 1]!, at)) cur.pts.push(at);
+        cur = { band: from < to ? k + 1 : k, pts: [at] };
+        pieces.push(cur);
+      }
+    }
+    if (!same(cur.pts[cur.pts.length - 1]!, b) || from === to) cur.pts.push(b);
+  }
+  if (pieces.length === 1) return whole(pieces[0]!.band);
+  return pieces
+    .filter((p) => pathLength(p.pts) >= SLIVER_WIDTHS * s.width)
+    .map((p) => {
+      const t0 = p.pts[0]!.t;
+      return { band: p.band, stroke: { ...s, points: p.pts.map((q) => ({ ...q, t: q.t - t0 })) } };
+    });
+}
+
+/**
+ * Cuts an inserted word at vertical lines (`cuts`: x in GLYPH coordinates, any order)
+ * into words. A stroke that crosses a line is cut geometrically (the point on the line
+ * is interpolated); the parts go to the words on either side. Each part is normalized
+ * like any word: x from the left edge of its ink, y and the scale untouched, so size and
+ * level of every mark are kept; `width`, `quantStep` and the other stroke fields are the
+ * source's. A band without ink makes no word, so a cut with no ink on one side does
+ * nothing. Null when fewer than two words result (nothing to cut).
+ */
+export function splitGlyph(glyph: InkGlyph, cuts: readonly number[]): InkGlyph[] | null {
+  const lines = [...new Set(cuts.filter(Number.isFinite))].sort((a, b) => a - b);
+  if (lines.length === 0) return null;
+  const bands: Stroke[][] = Array.from({ length: lines.length + 1 }, () => []);
+  for (const s of glyph.strokes) for (const p of cutStroke(s, lines)) bands[p.band]!.push(p.stroke);
+  const words: InkGlyph[] = [];
+  for (const strokes of bands) {
+    if (strokes.length === 0) continue;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    for (const s of strokes) {
+      for (const p of s.points) {
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+      }
+    }
+    if (minX === Infinity) continue;
+    words.push({ type: 'ink', width: maxX - minX, strokes: strokes.map((s) => ({ ...s, points: s.points.map((p) => ({ ...p, x: p.x - minX })) })) });
+  }
+  return words.length >= 2 ? words : null;
 }

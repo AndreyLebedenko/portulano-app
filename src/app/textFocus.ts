@@ -2,27 +2,29 @@
 // space dash) that ends a pass, its split into words (model/wordSplit.ts), their
 // normalization and putting them into the flow as ONE step of the block's history: at
 // the cursor, or in place of the selected word. A pen TAP on the block moves the cursor or selects a word (step
-// 3.2; the hit rule is pure, model/textCursor.ts); the pen elsewhere outside the
+// 3.2; the hit rule is pure, model/textCursor.ts); with a handwritten word selected the zone
+// shows it large as a sample and a pass of dashes only cuts it (step 3.4); the pen elsewhere outside the
 // zone does nothing. Camera and framing are pure functions in view/layout.ts;
 // drawing is in textFocusView.ts.
 
 import { ActiveStroke } from '../ink/activeStroke';
 import { Tool, type Stroke } from '../ink/stroke';
 import type { InputPoint } from '../input/types';
-import { FlowEdit, deleteWord, insertWords, replaceWithWords } from '../model/edits';
+import { FlowEdit, deleteWord, insertWords, replaceWithWords, splitWord } from '../model/edits';
 import type { Command } from '../model/history';
 import { normalizeWord, type ZoneMetrics } from '../model/inkNormalize';
 import { cursorSpot, flowRight, startsWrappedLine, tapTarget, wordRect, type Cursor } from '../model/textCursor';
-import { LINE_HEIGHT } from '../model/textFlow';
+import { LINE_HEIGHT, type InkGlyph } from '../model/textFlow';
 import type { TextObject } from '../model/textObject';
 import { WordPause, WORD_PAUSE_MS } from '../model/wordPause';
-import { isSpaceDash, splitWords } from '../model/wordSplit';
+import { cutsFromDashes, sampleStrokes } from '../model/wordSample';
+import { isSpaceDash, splitGlyph, splitWords } from '../model/wordSplit';
 import { rectContains, type Camera, type Rect, type Vec } from '../view/camera';
 import { ZONE_BASELINE, ZONE_X_HEIGHT } from '../view/layout';
 import { CONSUMED, toLocal, type PenGesture, type PenHost } from './penTools';
-import { drawLiveStroke, rectToScreen } from './render';
+import { OutlineCache, drawLiveStroke, rectToScreen } from './render';
 import { COLORS } from './scene';
-import { DASH_ALPHA, drawCursor, drawInputZone, drawWordSelection } from './textFocusView';
+import { DASH_ALPHA, drawCursor, drawInputZone, drawWordSelection, type ZoneSample } from './textFocusView';
 
 /** Guides of the zone for normalization and for telling the space dash from ink. */
 const ZONE: ZoneMetrics = { baseline: ZONE_BASELINE, xHeight: ZONE_X_HEIGHT };
@@ -105,6 +107,8 @@ export class TextFocus {
   private cursor: Cursor = { index: 0, lineStart: false };
   /** Selected word (index) or null; the cursor is not shown while a word is selected. */
   private selected: number | null = null;
+  /** Sample of the selected handwritten word in the zone (derived: see `sample`). */
+  private sampleCache: { glyph: InkGlyph; w: number; strokes: Stroke[]; outlines: OutlineCache } | null = null;
 
   /**
    * `zone`: the zone's current screen rectangle; `wordAdded`: the block changed — the
@@ -146,6 +150,27 @@ export class TextFocus {
   get selectedIndex(): number | null {
     const o = this.obj;
     return o && this.selected !== null && this.selected < o.items.length ? this.selected : null;
+  }
+
+  /**
+   * The ink of the selected handwritten word in zone coordinates, shown faint as a sample (step 3.4);
+   * empty when no word, or a typed one, is selected. Not part of `pending`, never saved: it exists only
+   * while the selection does.
+   */
+  get sample(): readonly Stroke[] {
+    return this.currentSample()?.strokes ?? [];
+  }
+
+  private currentSample(): ZoneSample | null {
+    const obj = this.obj;
+    const i = this.selectedIndex;
+    const item = obj && i !== null ? obj.items[i] : undefined;
+    if (!item || item.type !== 'ink') return (this.sampleCache = null);
+    const w = this.zone().w;
+    if (!this.sampleCache || this.sampleCache.glyph !== item || this.sampleCache.w !== w) {
+      this.sampleCache = { glyph: item, w, strokes: sampleStrokes(item, ZONE, w), outlines: new OutlineCache() };
+    }
+    return this.sampleCache;
   }
 
   enter(obj: TextObject): void {
@@ -267,6 +292,12 @@ export class TextFocus {
    */
   private commit(strokes: Stroke[]): void {
     const obj = this.obj;
+    const picked = this.selectedIndex;
+    const target = obj && picked !== null ? obj.items[picked] : undefined;
+    if (obj && picked !== null && target?.type === 'ink' && strokes.every((s) => isSpaceDash(s, ZONE))) {
+      this.splitSelected(obj, picked, target, strokes);
+      return;
+    }
     const glyphs = splitWords(strokes, ZONE).flatMap((w) => normalizeWord(w, ZONE)?.glyph ?? []);
     this.host.redrawMain();
     if (!obj || glyphs.length === 0) return;
@@ -284,6 +315,30 @@ export class TextFocus {
     this.wordAdded(obj, this.cursorLineRect(obj));
   }
 
+  /**
+   * A pass of dashes only with a handwritten word selected cuts it at the x of each dash (see
+   * splitGlyph) as ONE step; the cursor stands after the first part. Nothing to cut (no ink on
+   * both sides of any dash) or no room on the page: nothing changes, a toast, the word stays selected.
+   */
+  private splitSelected(obj: TextObject, index: number, glyph: InkGlyph, dashes: readonly Stroke[]): void {
+    this.host.redrawMain();
+    const parts = splitGlyph(glyph, cutsFromDashes(dashes, glyph, ZONE, this.zone().w));
+    if (!parts) {
+      this.host.toast('Прочерк не делит слово: чернила нужны по обе его стороны');
+      return;
+    }
+    const cmd = splitWord(this.host.page, obj, index, parts);
+    if (!cmd) {
+      this.host.toast(`Слово не разбито: страница не больше ${this.host.ceilingText}`);
+      return;
+    }
+    this.selected = null;
+    this.cursor = { index: index + 1, lineStart: false };
+    this.host.record(cmd, obj);
+    this.stateChanged();
+    this.wordAdded(obj, this.cursorLineRect(obj));
+  }
+
   /** The line of the cursor in page coordinates, the block's full width. */
   private cursorLineRect(obj: TextObject): Rect {
     const b = obj.bounds;
@@ -294,7 +349,7 @@ export class TextFocus {
   draw(ctx: CanvasRenderingContext2D, mix: number): void {
     const obj = this.obj;
     if (!obj) return;
-    drawInputZone(ctx, this.zone(), this.pause.strokes, mix, (s) => isSpaceDash(s, ZONE));
+    drawInputZone(ctx, this.zone(), this.pause.strokes, mix, (s) => isSpaceDash(s, ZONE), this.currentSample());
     if (obj.broken) return;
     const cam = this.host.pageCam;
     const b = obj.bounds;

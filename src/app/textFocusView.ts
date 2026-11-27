@@ -6,7 +6,7 @@ import type { Stroke } from '../ink/stroke';
 import type { Rect } from '../view/camera';
 import { ZONE_BASELINE, ZONE_X_HEIGHT } from '../view/layout';
 import { FOCUS_DIM_ALPHA, FOCUS_DIM_RGB, FOCUS_FRAME_COLOR, FOCUS_FRAME_WIDTH, type FocusGeometry } from './focusView';
-import { drawStroke } from './render';
+import { drawStroke, type OutlineCache } from './render';
 
 /** Dimming of the page around a text block in focus (the page is the context here). */
 export const TEXT_DIM_ALPHA = FOCUS_DIM_ALPHA * 1.5;
@@ -34,11 +34,28 @@ export function drawTextFocusLayer(ctx: CanvasRenderingContext2D, g: FocusGeomet
 /** Alpha of a space dash in the zone: it is not ink and will not be drawn in the line, so it is shown faint. */
 export const DASH_ALPHA = 0.4;
 
+/** Alpha of the sample of the selected word: pale, so it is not taken for what is being written now. */
+export const SAMPLE_ALPHA = 0.28;
+
+/** The selected word shown in the zone (zone coordinates) with the outlines cached for it. */
+export interface ZoneSample {
+  strokes: readonly Stroke[];
+  outlines: OutlineCache;
+}
+
 /**
  * The input zone at `zone` (screen) with its guides and `strokes` (zone coordinates);
- * the strokes `isDash` says are space dashes are drawn faint.
+ * the strokes `isDash` says are space dashes are drawn faint. `sample`: the selected
+ * word, drawn pale under the strokes (step 3.4), the hint then tells how to cut it.
  */
-export function drawInputZone(ctx: CanvasRenderingContext2D, zone: Rect, strokes: readonly Stroke[], mix: number, isDash: (s: Stroke) => boolean = () => false): void {
+export function drawInputZone(
+  ctx: CanvasRenderingContext2D,
+  zone: Rect,
+  strokes: readonly Stroke[],
+  mix: number,
+  isDash: (s: Stroke) => boolean = () => false,
+  sample: ZoneSample | null = null,
+): void {
   if (mix <= 0) return;
   ctx.save();
   ctx.globalAlpha = mix;
@@ -64,13 +81,24 @@ export function drawInputZone(ctx: CanvasRenderingContext2D, zone: Rect, strokes
   ctx.lineTo(zone.x + zone.w - 16, base - ZONE_X_HEIGHT);
   ctx.stroke();
   ctx.setLineDash([]);
+  const cam = { x: zone.x, y: zone.y, scale: 1 };
+  if (sample) {
+    ctx.save();
+    ctx.globalAlpha = mix * SAMPLE_ALPHA;
+    for (const s of sample.strokes) drawStroke(ctx, s, cam, sample.outlines.get(s));
+    ctx.restore();
+  }
   if (strokes.length === 0) {
     ctx.fillStyle = '#8a93a3';
     ctx.font = '15px -apple-system, system-ui, sans-serif';
-    ctx.fillText('Пишите здесь — после паузы слова встанут на место курсора', zone.x + 20, zone.y + 28);
-    ctx.fillText('Прочерк под сплошной линией — пробел, он сразу вставляет написанное', zone.x + 20, zone.y + 50);
+    if (sample) {
+      ctx.fillText('Прочерк под сплошной линией разобьёт слово в этом месте', zone.x + 20, zone.y + 28);
+      ctx.fillText('Напишите слово заново — оно заменит выбранное', zone.x + 20, zone.y + 50);
+    } else {
+      ctx.fillText('Пишите здесь — после паузы слова встанут на место курсора', zone.x + 20, zone.y + 28);
+      ctx.fillText('Прочерк под сплошной линией — пробел, он сразу вставляет написанное', zone.x + 20, zone.y + 50);
+    }
   }
-  const cam = { x: zone.x, y: zone.y, scale: 1 };
   for (const s of strokes) {
     if (!isDash(s)) {
       drawStroke(ctx, s, cam);

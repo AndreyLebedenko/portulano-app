@@ -1,5 +1,5 @@
 // Page-scope edits as undoable commands (Р-6.10, М-4, М-6): create, delete, move
-// and resize a block; and the text-block edits of its flow (Р-5.4: a word or a phrase inserted, a word deleted, replaced).
+// and resize a block; and the text-block edits of its flow (Р-5.4: a word or a phrase inserted, a word deleted, replaced, split in two).
 // Each function applies the edit to the model and returns the command to record
 // (null when nothing changed or the edit was refused).
 
@@ -227,4 +227,17 @@ export function replaceWithWords(page: Page, obj: TextObject, index: number, gly
 /** Replaces word `index` by `glyph`; null when refused (see flowEdit) or the index is out of range. */
 export function replaceWord(page: Page, obj: TextObject, index: number, glyph: InkGlyph): FlowEdit | null {
   return replaceWithWords(page, obj, index, [glyph]);
+}
+
+/**
+ * Splits the handwritten word `index` into `parts` (two or more, in order; see splitGlyph) as ONE step:
+ * undo gives the whole word back, redo cuts it again. The cursor goes after the first part
+ * (into the new space) on redo and after the restored word on undo. Null when refused (see
+ * flowEdit; the parts are wider together with the spaces, so the block may grow), fewer than
+ * two parts, the index is out of range, or the item is not a handwritten word.
+ */
+export function splitWord(page: Page, obj: TextObject, index: number, parts: readonly InkGlyph[]): FlowEdit | null {
+  const items = obj.items;
+  if (parts.length < 2 || !Number.isInteger(index) || index < 0 || index >= items.length || items[index]!.type !== 'ink') return null;
+  return flowEdit(page, obj, [...items.slice(0, index), ...parts, ...items.slice(index + 1)], index + 1, index + 1);
 }
