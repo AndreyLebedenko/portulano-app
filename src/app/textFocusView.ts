@@ -6,6 +6,7 @@ import type { Stroke } from '../ink/stroke';
 import type { Rect } from '../view/camera';
 import { ZONE_BASELINE, ZONE_X_HEIGHT } from '../view/layout';
 import { FOCUS_DIM_ALPHA, FOCUS_DIM_RGB, FOCUS_FRAME_COLOR, FOCUS_FRAME_WIDTH, type FocusGeometry } from './focusView';
+import { BASELINE, LINE_HEIGHT } from '../model/textFlow';
 import { drawStroke, type OutlineCache } from './render';
 
 /** Dimming of the page around a text block in focus (the page is the context here). */
@@ -137,5 +138,16 @@ export function drawWordSelection(ctx: CanvasRenderingContext2D, r: Rect, mix: n
   ctx.strokeStyle = SELECT_EDGE;
   ctx.lineWidth = 1.5;
   ctx.strokeRect(r.x + 0.75, r.y + 0.75, r.w - 1.5, r.h - 1.5);
+  ctx.restore();
+}
+
+/** A thin line under the word being typed (it is not finished yet): over the word rectangle `r` (screen px), a little below the baseline. */
+export function drawDraftMark(ctx: CanvasRenderingContext2D, r: Rect, mix: number): void {
+  if (mix <= 0) return;
+  ctx.save();
+  ctx.globalAlpha = mix;
+  ctx.fillStyle = CURSOR_COLOR;
+  const y = r.y + (r.h * (BASELINE + 5)) / LINE_HEIGHT;
+  ctx.fillRect(Math.round(r.x), Math.round(y), Math.max(1, Math.round(r.w)), 2);
   ctx.restore();
 }

@@ -5,8 +5,10 @@
 // confirmation that names the current page and its block count; undo history is cleared.
 
 import { WBPAGE_EXT, readWbpage, writeWbpage } from '../format/wbpage';
+import { decodeInk } from '../ink/codec';
 import { Page } from '../model/page';
 import { replaceUserPage, type PageSession } from './session';
+import { measureTyped } from './textMetrics';
 import { renderThumb } from './thumb';
 
 export interface TransferHost {
@@ -134,7 +136,7 @@ export class PageTransfer {
     try {
       const stored = await readWbpage(new Uint8Array(await file.arrayBuffer()));
       const errors: string[] = [];
-      const page = Page.fromStored(stored, errors);
+      const page = Page.fromStored(stored, errors, Date.now, undefined, decodeInk, measureTyped);
       const cur = this.host.userPage();
       const question = cur
         ? `Текущая страница «${cur.title}» (блоков: ${cur.live.length}) будет заменена страницей «${page.title}» из файла (блоков: ${page.live.length}). Отменить нельзя. Продолжить?`

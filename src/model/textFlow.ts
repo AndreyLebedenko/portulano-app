@@ -1,7 +1,8 @@
 // Flow of a rich-text block (Р-6.3, М-11): a sequence of words — InkGlyph
 // (handwritten word normalized to the line height, Р-5.4) and Text (typed word,
-// step 3.4: modelled, no input yet). The layout (which word goes on which line)
-// is derived and never stored. Pure.
+// step 3.5). The layout (which word goes on which line) is derived and never
+// stored. Pure: the width of a typed word comes from an injected measure function
+// (the app measures with canvas, tests with a deterministic one).
 //
 // Glyph coordinates: x = 0 is the left edge of the word's ink, y = 0 is its
 // baseline (y grows downwards, so the body of the word has y < 0), page units
@@ -21,8 +22,23 @@ export const SPACE_WIDTH = 14;
 export const TEXT_PAD_X = 8;
 /** Width of a new text block, page units. */
 export const NEW_TEXT_W = 480;
-/** Font size of a typed word (step 3.4), page units. */
-export const TEXT_FONT_SIZE = 24;
+/**
+ * Font size of a typed word, page units. Chosen so that the x-height of the font (about
+ * 0.52 em for the system sans-serif fonts) is X_HEIGHT, the body height of a handwritten
+ * word on the same baseline: 32 × 0.52 ≈ 16.6 against 17. Capitals and ascenders (≈ 0.72 em
+ * = 23) stay far below the line top (BASELINE = 36), descenders (≈ 0.2 em = 6.5) above its bottom (12).
+ */
+export const TEXT_FONT_SIZE = 32;
+/** Font family of typed words: the system font of the device (the same one the UI uses). */
+export const TEXT_FONT_FAMILY = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
+
+/** CSS font of a typed word at `size` px. */
+export function typedFont(size: number = TEXT_FONT_SIZE): string {
+  return `${size}px ${TEXT_FONT_FAMILY}`;
+}
+
+/** Width of a text in page units at TEXT_FONT_SIZE (injected: depends on the font, not on the platform's canvas). */
+export type MeasureText = (text: string) => number;
 
 /** Handwritten word: strokes in glyph coordinates (see the file header). */
 export interface InkGlyph {
@@ -32,7 +48,7 @@ export interface InkGlyph {
   readonly width: number;
 }
 
-/** Typed word (step 3.4). */
+/** Typed word (step 3.5). */
 export interface TextWord {
   readonly type: 'text';
   readonly text: string;
@@ -40,12 +56,16 @@ export interface TextWord {
 
 export type FlowItem = InkGlyph | TextWord;
 
-/** Width of a typed word before step 3.4 brings real text metrics. */
+export function typedWord(text: string): TextWord {
+  return { type: 'text', text };
+}
+
+/** Rough width, used only when no measure is injected (tests of the layout of ink words, a fallback). */
 export function approxTextWidth(text: string): number {
   return text.length * TEXT_FONT_SIZE * 0.55;
 }
 
-export function itemWidth(it: FlowItem, measure: (text: string) => number = approxTextWidth): number {
+export function itemWidth(it: FlowItem, measure: MeasureText = approxTextWidth): number {
   return it.type === 'ink' ? it.width : measure(it.text);
 }
 

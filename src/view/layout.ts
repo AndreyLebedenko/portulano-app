@@ -46,14 +46,18 @@ export function zoneRect(W: number, H: number, insets: Insets): Rect {
   return { x: 0, y: H - insets.bottom - ZONE_H, w: W, h: ZONE_H };
 }
 
-/** Insets of the free area in text focus: the zone is taken from the bottom. */
-export function textInsets(insets: Insets): Insets {
-  return { top: insets.top, bottom: insets.bottom + ZONE_H };
+/**
+ * Insets of the free area in text focus: the zone is taken from the bottom. `zone` is the
+ * height it takes now: ZONE_H, or 0 while the on-screen keyboard is open and the zone hidden
+ * (step 3.5; the toolbar then sits above the keyboard, so `insets.bottom` already holds the keyboard).
+ */
+export function textInsets(insets: Insets, zone = ZONE_H): Insets {
+  return { top: insets.top, bottom: insets.bottom + zone };
 }
 
 /** Allowed range of the block's top edge on screen: top-aligned, or scrolled up to show its end. */
-function topRange(rect: Rect, scale: number, H: number, insets: Insets): [number, number] {
-  const free = textInsets(insets);
+function topRange(rect: Rect, scale: number, H: number, insets: Insets, zone: number): [number, number] {
+  const free = textInsets(insets, zone);
   const top = free.top + TEXT_FOCUS_MARGIN;
   const bottom = H - free.bottom - TEXT_FOCUS_MARGIN;
   return [Math.min(top, bottom - rect.h * scale), top];
@@ -64,9 +68,9 @@ function topRange(rect: Rect, scale: number, H: number, insets: Insets): [number
  * the screen width), its top under the top bar; a block taller than the free area
  * above the zone is shown at its end (where the next word goes).
  */
-export function textFocusFrame(rect: Rect, W: number, H: number, insets: Insets, lim: ScaleLimits): Camera {
+export function textFocusFrame(rect: Rect, W: number, H: number, insets: Insets, lim: ScaleLimits, zone = ZONE_H): Camera {
   const scale = clampScale(Math.min((W * TEXT_FOCUS_FILL) / Math.max(1, rect.w), TEXT_FOCUS_MAX_SCALE), lim);
-  const [lo] = topRange(rect, scale, H, insets);
+  const [lo] = topRange(rect, scale, H, insets, zone);
   return { x: (W - rect.w * scale) / 2 - rect.x * scale, y: lo - rect.y * scale, scale };
 }
 
@@ -74,15 +78,15 @@ export function textFocusFrame(rect: Rect, W: number, H: number, insets: Insets,
  * Vertical scroll of the block in text focus (one finger): only up and down, within
  * the range where the block is top-aligned or its end is above the zone.
  */
-export function scrollText(cam: Camera, rect: Rect, dy: number, H: number, insets: Insets): Camera {
-  const [lo, hi] = topRange(rect, cam.scale, H, insets);
+export function scrollText(cam: Camera, rect: Rect, dy: number, H: number, insets: Insets, zone = ZONE_H): Camera {
+  const [lo, hi] = topRange(rect, cam.scale, H, insets, zone);
   const top = Math.max(lo, Math.min(hi, rect.y * cam.scale + cam.y + dy));
   return { ...cam, y: top - rect.y * cam.scale };
 }
 
 /** After the block grew: scroll up just enough that its end is above the zone (no change otherwise). */
-export function revealEnd(cam: Camera, rect: Rect, H: number, insets: Insets): Camera {
-  const bottom = H - textInsets(insets).bottom - TEXT_FOCUS_MARGIN;
+export function revealEnd(cam: Camera, rect: Rect, H: number, insets: Insets, zone = ZONE_H): Camera {
+  const bottom = H - textInsets(insets, zone).bottom - TEXT_FOCUS_MARGIN;
   const over = (rect.y + rect.h) * cam.scale + cam.y - bottom;
   return over > 0 ? { ...cam, y: cam.y - over } : cam;
 }

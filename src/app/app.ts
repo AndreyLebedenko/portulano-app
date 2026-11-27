@@ -2,7 +2,7 @@
 // Rendering of the page is in pageView.ts, previews in previews.ts, panels in
 // toolbars.ts, the minimap in minimapView.ts, loading/saving in session.ts, pen
 // gestures in penTools.ts / selectTool.ts / lassoTool.ts, text focus and its input
-// zone in textFocus.ts; logic lives in the pure modules (model/, view/, ink/, input/).
+// zone in textFocus.ts, the keyboard of a text block in keyboardInput.ts; logic lives in the pure modules (model/, view/, ink/, input/).
 
 import type { Stroke } from '../ink/stroke';
 import { InputLayer } from '../input/dom';
@@ -28,10 +28,11 @@ import {
   type Vec,
 } from '../view/camera';
 import { focusMotion, type Motion } from '../view/focusMotion';
-import { focusFrame, revealEnd, scrollText, textFocusFrame, workArea, zoneRect, type Insets } from '../view/layout';
+import { ZONE_H, focusFrame, revealEnd, scrollText, textFocusFrame, workArea, zoneRect, type Insets } from '../view/layout';
 import { centerOn } from '../view/minimap';
 import { Diagnostics } from './diagnostics';
 import { DiagPanel } from './diagPanel';
+import { KeyboardController } from './keyboardInput';
 import { LassoTool } from './lassoTool';
 import { MinimapView } from './minimapView';
 import { overviewCamera, renderPage } from './pageView';
@@ -108,7 +109,18 @@ export class App {
   private readonly host: SelectHost = this.makeHost();
   private readonly select = new SelectTool(this.host, $('selbar'));
   private readonly lasso = new LassoTool(this.host, $('lassobar'));
-  private readonly text = new TextFocus(this.host, () => zoneRect(this.W, this.H, this.bars), (_o, line) => (this.pageCam = revealEnd(this.pageCam, line, this.H, this.bars)), () => this.refreshButtons());
+  private readonly text = new TextFocus(
+    this.host,
+    () => zoneRect(this.W, this.H, this.bars),
+    (_o, line) => (this.pageCam = revealEnd(this.pageCam, line, this.H, this.bars, this.zoneH())),
+    () => this.refreshButtons(),
+  );
+  /** The hidden field of the keyboard (step 3.5): an external keyboard types at once, the "Клавиатура" button raises the on-screen one. */
+  private readonly keyboard = new KeyboardController({
+    target: this.text,
+    layout: (open, height) => this.keyboardLayout(open, height),
+    keepFocus: [$('work'), $('textbar')],
+  });
 
   private readonly previews = new PreviewManager();
   private previewVersion = 0;
@@ -144,12 +156,16 @@ export class App {
       undo: () => this.undoRedo(false),
       redo: () => this.undoRedo(true),
       deleteWord: () => this.text.deleteSelected(),
+      keyboard: () => this.keyboard.toggle(),
     });
 
     this.resize();
     window.addEventListener('resize', () => this.resize());
     this.buildUi();
-    const flush = () => void this.session?.flush();
+    const flush = () => {
+      this.text.finishTyping(); // a word still being typed is saved too
+      void this.session?.flush();
+    };
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') flush();
     });
@@ -179,6 +195,7 @@ export class App {
     this.measureBars();
     this.finishAnim();
     if (this.focus) this.pageCam = this.focusCamera(this.focus); // re-frame for the new size and toolbar height
+    if (this.focus?.kind === 'text') this.text.revealCursor();
     this.mainDirty = true;
     this.activeDirty = true;
   }
@@ -192,8 +209,27 @@ export class App {
     this.bars = { top: TOP_BAR, bottom: this.toolbars.bottomInset(this.H) };
   }
 
+  /** Height the input zone takes now: none while the on-screen keyboard is open (the zone is hidden). */
+  private zoneH(): number {
+    return this.text.zoneIsHidden ? 0 : ZONE_H;
+  }
+
+  /** The on-screen keyboard opened, changed height or closed: the panel goes above it, the zone hides, the cursor stays in view. */
+  private keyboardLayout(open: boolean, height: number): void {
+    document.documentElement.style.setProperty('--kb', `${open ? height : 0}px`);
+    this.text.setZoneHidden(open);
+    this.measureBars();
+    const b = this.focus;
+    if (b?.kind === 'text') {
+      this.pageCam = scrollText(this.pageCam, b.bounds, 0, this.H, this.bars, this.zoneH());
+      this.text.revealCursor();
+    }
+    this.refreshButtons();
+    this.mainDirty = true;
+  }
+
   private focusCamera(b: Block): Camera {
-    if (b.kind === 'text') return textFocusFrame(b.bounds, this.W, this.H, this.bars, PAGE_SCALE);
+    if (b.kind === 'text') return textFocusFrame(b.bounds, this.W, this.H, this.bars, PAGE_SCALE, this.zoneH());
     return focusFrame(b.bounds, this.W, this.H, this.bars, FOCUS_FILL, PAGE_SCALE);
   }
 
@@ -240,6 +276,7 @@ export class App {
 
   private setSession(s: PageSession): void {
     this.cancelPen();
+    this.keyboard.exit();
     this.text.exit(); // the unfinished word goes into the page being left, which is saved
     void this.session?.flush();
     this.session = s;
@@ -301,7 +338,10 @@ export class App {
     this.keepVector = null;
     this.lastFocused = b;
     this.inner = IDENTITY;
-    if (b.kind === 'text') this.text.enter(b);
+    if (b.kind === 'text') {
+      this.text.enter(b);
+      this.keyboard.enter();
+    }
     this.crumbs = new Breadcrumbs(IDENTITY, now);
     this.updateUi(); // shows the pen panel first: its height is measured for the frame
     this.startAnim(now, FOCUS_ANIM_MS, this.focusCamera(b), IDENTITY, 1);
@@ -313,6 +353,7 @@ export class App {
     this.finishAnim();
     this.cancelPen();
     this.lasso.clear();
+    this.keyboard.exit(); // the typed word ends, the on-screen keyboard closes, the zone comes back
     this.text.exit(); // a word still in the zone is inserted
     this.focus = null;
     this.crumbs = null;
@@ -377,7 +418,7 @@ export class App {
         this.snapshot = { page: this.pageCam, inner: this.inner };
         break;
       case 'pan':
-        if (this.focus?.kind === 'text') this.pageCam = scrollText(this.pageCam, this.focus.bounds, e.dy, this.H, this.bars);
+        if (this.focus?.kind === 'text') this.pageCam = scrollText(this.pageCam, this.focus.bounds, e.dy, this.H, this.bars, this.zoneH());
         else if (this.focus) this.setInner(pan(this.inner, e.dx / this.pageCam.scale, e.dy / this.pageCam.scale), now);
         else this.pageCam = pan(this.pageCam, e.dx, e.dy);
         this.mainDirty = true;
@@ -644,8 +685,9 @@ export class App {
   }
 
   private refreshButtons(): void {
+    this.keyboard.sync(); // every change of the typed word (finished by a tap, undo, exit…) passes here
     const h = this.focus ? this.histories.peek(this.focus) : this.histories.page;
-    this.toolbars.update(this.focus?.kind ?? 'page', this.session !== null, h?.canUndo ?? false, h?.canRedo ?? false, this.text.selectedIndex !== null);
+    this.toolbars.update(this.focus?.kind ?? 'page', this.session !== null, h?.canUndo ?? false, h?.canRedo ?? false, this.text.selectedIndex !== null, this.keyboard.softOpen);
   }
 
   private updateUi(): void {

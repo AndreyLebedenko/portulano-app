@@ -4,6 +4,11 @@
 // Content = the flow (flowFormat.ts) + the strokes of its InkGlyphs (one .ink in
 // glyph coordinates). The item list is replaced, never mutated, on every edit.
 //
+// A typed word that is still being typed (step 3.5) is a DRAFT: state of the focus,
+// not content. The block lays out and draws "items + draft" (displayItems, layout,
+// bounds), while items, the saved record, the encoded files, the hash and the index
+// fragments know only the committed items.
+//
 // Outside focus the block is drawn as vectors at every page scale: a word is a
 // few strokes with cached outlines, culled by line. When a line is only a few
 // pixels high the words are drawn as grey bars instead (LOD without previews).
@@ -28,6 +33,9 @@ import {
   layoutFlow,
   type FlowItem,
   type FlowLayout,
+  type MeasureText,
+  typedFont,
+  typedWord,
 } from './textFlow';
 
 export interface TextInit {
@@ -45,11 +53,33 @@ export interface TextInit {
   broken?: string;
 }
 
+/**
+ * A typed word being typed: `insert` - a new word before items[index]; `replace` - it will
+ * replace items[index] when it is finished (shown in its place once it has letters);
+ * `reopen` - items[index] is a typed word being edited (shown in place of it, and gone while empty).
+ */
+export interface Draft {
+  readonly kind: 'insert' | 'replace' | 'reopen';
+  readonly index: number;
+  readonly text: string;
+}
+
+/** The flow as it is drawn: `items` with the draft in it. */
+export function withDraft(items: readonly FlowItem[], d: Draft | null): readonly FlowItem[] {
+  if (!d) return items;
+  const i = Math.max(0, Math.min(d.index, items.length));
+  const word = typedWord(d.text);
+  if (d.kind === 'insert' || i >= items.length) return d.text === '' ? items : [...items.slice(0, i), word, ...items.slice(i)];
+  if (d.text === '') return d.kind === 'reopen' ? [...items.slice(0, i), ...items.slice(i + 1)] : items;
+  return [...items.slice(0, i), word, ...items.slice(i + 1)];
+}
+
 /** Ruled lines. */
 export const RULE_COLOR = '#c9d6ea';
 /** Below this many screen px per line the words are drawn as bars. */
 export const TEXT_LOD_PX = 6;
 const BAR_COLOR = '#9aa3b2';
+const TYPED_COLOR = '#1d1d1f';
 
 function concat(a: Uint8Array, b: Uint8Array): Uint8Array {
   const out = new Uint8Array(a.length + b.length);
@@ -75,12 +105,14 @@ export class TextObject implements PageObject {
   private encodedFlow: Uint8Array | null;
   private hash: string | null = null;
   private _revision = 0;
+  private _draft: Draft | null = null;
+  private shown: { items: readonly FlowItem[]; draft: Draft | null; out: readonly FlowItem[] } | null = null;
   private cache: { items: readonly FlowItem[]; w: number; layout: FlowLayout; bounds: Rect } | null = null;
 
   constructor(
     init: TextInit,
     private readonly clock: () => number = Date.now,
-    private readonly measure: (text: string) => number = approxTextWidth,
+    private readonly measure: MeasureText = approxTextWidth,
   ) {
     this.id = init.id;
     this.x = init.bounds.x;
@@ -116,33 +148,64 @@ export class TextObject implements PageObject {
     return this._revision;
   }
 
-  /** Widths of `items` (default: the current ones), page units. */
-  widthsOf(items: readonly FlowItem[] = this._items): number[] {
+  /** The typed word being typed, or null (step 3.5). */
+  get draft(): Draft | null {
+    return this._draft;
+  }
+
+  /** Sets (or, with null, drops) the draft: the block is laid out and drawn with it, nothing else changes. */
+  setDraft(d: Draft | null): void {
+    if (this.broken) return;
+    this._draft = d;
+  }
+
+  /** What is drawn: the flow with the draft in it (the very items while there is no draft). */
+  get displayItems(): readonly FlowItem[] {
+    const c = this.shown;
+    if (c && c.items === this._items && c.draft === this._draft) return c.out;
+    const out = withDraft(this._items, this._draft);
+    this.shown = { items: this._items, draft: this._draft, out };
+    return out;
+  }
+
+  /** Widths of `items` (default: the ones drawn, draft included), page units. */
+  widthsOf(items: readonly FlowItem[] = this.displayItems): number[] {
     return items.map((it) => itemWidth(it, this.measure));
   }
 
-  /** Layout of `items` (default: the current ones) in a block of width `w`. */
-  layoutFor(w: number, items: readonly FlowItem[] = this._items): FlowLayout {
+  /** Width of one word (typed words by the injected measure), page units. */
+  widthOf(it: FlowItem): number {
+    return itemWidth(it, this.measure);
+  }
+
+  /** Layout of `items` (default: the ones drawn) in a block of width `w`. */
+  layoutFor(w: number, items: readonly FlowItem[] = this.displayItems): FlowLayout {
     return layoutFlow(this.widthsOf(items), w);
   }
 
-  /** Height the block would have with width `w` and `items`. */
-  heightFor(w: number, items: readonly FlowItem[] = this._items): number {
+  /** Height the block would have with width `w` and `items` (default: the ones drawn). */
+  heightFor(w: number, items: readonly FlowItem[] = this.displayItems): number {
     return this.broken ? this.storedH : heightForLines(this.layoutFor(w, items).lines);
   }
 
   private state(): { layout: FlowLayout; bounds: Rect } {
     const c = this.cache;
-    if (c && c.items === this._items && c.w === this.w) return c;
-    const layout = this.layoutFor(this.w);
+    const items = this.displayItems;
+    if (c && c.items === items && c.w === this.w) return c;
+    const layout = this.layoutFor(this.w, items);
     const h = this.broken ? this.storedH : heightForLines(layout.lines);
-    this.cache = { items: this._items, w: this.w, layout, bounds: { x: this.x, y: this.y, w: this.w, h } };
+    this.cache = { items, w: this.w, layout, bounds: { x: this.x, y: this.y, w: this.w, h } };
     return this.cache;
   }
 
-  /** In page coordinates; the height follows the content. Change it with setBounds() / setItems(). */
+  /** In page coordinates; the height follows the content (the draft included). Change it with setBounds() / setItems(). */
   get bounds(): Rect {
     return this.state().bounds;
+  }
+
+  /** The bounds of the committed items only (what is saved and what the page ceiling is checked against). */
+  get committedBounds(): Rect {
+    return { x: this.x, y: this.y, w: this.w, h: this.heightFor(this.w, this._items) };
   }
 
   get layout(): FlowLayout {
@@ -156,9 +219,10 @@ export class TextObject implements PageObject {
     return n;
   }
 
-  /** Replaces the flow (word inserted, undo/redo). */
+  /** Replaces the flow (word inserted, undo/redo); the indexes of a draft would be stale, so it goes. */
   setItems(items: readonly FlowItem[]): void {
     if (this.broken) throw new Error(`text ${this.id} is read-only: ${this.broken}`);
+    this._draft = null;
     this._items = items.slice();
     this._updatedAt = this.clock();
     this.encodedInk = null;
@@ -208,7 +272,7 @@ export class TextObject implements PageObject {
     const r: ObjectRecord = {
       id: this.id,
       kind: this.kind,
-      bounds: { ...this.bounds },
+      bounds: this.committedBounds,
       z: this.z,
       updatedAt: this._updatedAt,
       contentHash: this.contentHash,
@@ -227,17 +291,24 @@ export class TextObject implements PageObject {
     return !this.deleted && rectContains(this.bounds, point);
   }
 
+  /**
+   * The typed words of the block, in flow order, separated by a space; handwritten words are
+   * skipped (recognition is a later step). No typed words: no fragment. Only the fragment of
+   * this object: index.json, search and recomputation are step 6.
+   */
   indexFragments(): IndexFragment[] {
-    return []; // index — step 6; typed words (step 3.4) will contribute here
+    const words = this._items.flatMap((it) => (it.type === 'text' ? [it.text] : []));
+    return words.length === 0 ? [] : [{ objectId: this.id, text: words.join(' ') }];
   }
 
   /**
-   * Visits the words with their position: left edge and baseline in PAGE coordinates
-   * for a block placed at `rect` (default: its bounds; a different width re-lays it out).
+   * Visits the words as drawn (the draft included) with their position: left edge and
+   * baseline in PAGE coordinates for a block placed at `rect` (default: its bounds; a
+   * different width re-lays it out).
    */
   forEachWord(f: (it: FlowItem, x: number, baseline: number) => void, rect: Rect = this.bounds): void {
     const layout = rect.w === this.w ? this.layout : this.layoutFor(rect.w);
-    this._items.forEach((it, i) => {
+    this.displayItems.forEach((it, i) => {
       const p = layout.placed[i]!;
       f(it, rect.x + p.x, rect.y + baselineY(p.line));
     });
@@ -281,7 +352,7 @@ export class TextObject implements PageObject {
     this.forEachWord((it, x, base) => {
       const sx = (x * s) + cam.x;
       const sy = (base * s) + cam.y;
-      const w = itemWidth(it, this.measure) * s;
+      const w = this.widthOf(it) * s;
       // Cull by the word's line.
       if (sx > vis.x + vis.w || sx + w < vis.x || sy - BASELINE * s > vis.y + vis.h || sy + (LINE_HEIGHT - BASELINE) * s < vis.y) return;
       if (bars) {
@@ -289,9 +360,16 @@ export class TextObject implements PageObject {
         return;
       }
       if (it.type === 'text') {
-        ctx.fillStyle = '#1d1d1f';
-        ctx.font = `${TEXT_FONT_SIZE * s}px sans-serif`;
-        ctx.fillText(it.text, sx, sy);
+        // Drawn through a scale transform, so the word is as wide as the layout says at every zoom.
+        ctx.save();
+        ctx.translate(sx, sy);
+        ctx.scale(s, s);
+        ctx.fillStyle = TYPED_COLOR;
+        ctx.font = typedFont(TEXT_FONT_SIZE);
+        ctx.textBaseline = 'alphabetic';
+        ctx.textAlign = 'left';
+        ctx.fillText(it.text, 0, 0);
+        ctx.restore();
         return;
       }
       const gc = { x: sx, y: sy, scale: s };

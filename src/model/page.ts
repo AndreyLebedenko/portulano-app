@@ -11,7 +11,7 @@ import { flowKey, parseFlow } from './flowFormat';
 import { BLOCK_SIZE, MAX_PAGE_SIDE, canPlace, pageBoundsOf } from './growth';
 import { newId } from './ids';
 import { OBJECT_KINDS, type ObjectRecord } from './pageObject';
-import { NEW_TEXT_W, heightForLines } from './textFlow';
+import { NEW_TEXT_W, approxTextWidth, heightForLines, type MeasureText } from './textFlow';
 import { TextObject } from './textObject';
 
 /** A block on the page. */
@@ -135,6 +135,8 @@ export interface PageInit {
   blockSize?: number;
   objects?: Block[];
   annotations?: AnnotationLayer;
+  /** Width of a typed word in page units (the app measures with canvas); text blocks of this page use it. */
+  measure?: MeasureText;
 }
 
 export class Page {
@@ -147,6 +149,8 @@ export class Page {
   /** All objects including tombstones (deletedAt set). */
   readonly objects: Block[];
   annotations: AnnotationLayer;
+  /** Measure of typed words: for the text blocks created on this page (the loaded ones got it from fromStored). */
+  readonly measure: MeasureText;
   private sorted: Block[] | null = null;
 
   constructor(
@@ -160,6 +164,7 @@ export class Page {
     this.blockSize = init.blockSize ?? BLOCK_SIZE;
     this.objects = init.objects ?? [];
     this.annotations = init.annotations ?? new AnnotationLayer();
+    this.measure = init.measure ?? approxTextWidth;
   }
 
   /** Live (not deleted) objects in z order, bottom first. */
@@ -227,7 +232,7 @@ export class Page {
   addText(at: { x: number; y: number }, w = NEW_TEXT_W): TextObject | null {
     const rect = { x: at.x, y: at.y, w, h: heightForLines(1) };
     if (!this.canPlace(rect)) return null;
-    const obj = new TextObject({ id: this.makeId(), bounds: rect, z: this.nextZ(), updatedAt: this.clock() }, this.clock);
+    const obj = new TextObject({ id: this.makeId(), bounds: rect, z: this.nextZ(), updatedAt: this.clock() }, this.clock, this.measure);
     this.objects.push(obj);
     this.invalidate();
     return obj;
@@ -282,12 +287,13 @@ export class Page {
     clock: () => number = Date.now,
     makeId?: () => string,
     decode: (bytes: Uint8Array) => Stroke[] = decodeInk,
+    measure: MeasureText = approxTextWidth,
   ): Page {
     const m = s.manifest;
     const objects: Block[] = [];
     for (const r of m.objects) {
       if (r.kind === 'text') {
-        objects.push(textFromStored(r, s, errors, clock, decode));
+        objects.push(textFromStored(r, s, errors, clock, decode, measure));
         continue;
       }
       if (r.kind !== 'canvas') throw new Error(`object kind "${r.kind}" is not supported yet`);
@@ -316,7 +322,7 @@ export class Page {
       }
     }
     return new Page(
-      { pageId: m.pageId, projectId: m.projectId, title: m.title, blockSize: m.blockSize, objects, annotations },
+      { pageId: m.pageId, projectId: m.projectId, title: m.title, blockSize: m.blockSize, objects, annotations, measure },
       clock,
       makeId,
     );
@@ -328,17 +334,17 @@ export class Page {
  * A text block from its stored .ink and flow. Both missing: an empty block. Either
  * undecodable, or the two not matching: read-only, both byte strings kept.
  */
-function textFromStored(r: ObjectRecord, s: StoredPage, errors: string[], clock: () => number, decode: (bytes: Uint8Array) => Stroke[]): TextObject {
+function textFromStored(r: ObjectRecord, s: StoredPage, errors: string[], clock: () => number, decode: (bytes: Uint8Array) => Stroke[], measure: MeasureText): TextObject {
   const ink = s.inks.get(r.id);
   const flow = s.inks.get(flowKey(r.id));
   const base = { id: r.id, bounds: r.bounds, z: r.z, updatedAt: r.updatedAt, encodedInk: ink, encodedFlow: flow };
   const init = r.deletedAt === undefined ? base : { ...base, deletedAt: r.deletedAt };
-  if (!ink && !flow) return new TextObject(init, clock);
+  if (!ink && !flow) return new TextObject(init, clock, measure);
   try {
     const items = parseFlow(flow ?? new Uint8Array(), ink ? decode(ink) : []);
-    return new TextObject({ ...init, items }, clock);
+    return new TextObject({ ...init, items }, clock, measure);
   } catch (e) {
     errors.push(`Текстовый блок ${r.id}: не удалось прочитать содержимое (${String(e)})`);
-    return new TextObject({ ...init, broken: String(e) }, clock);
+    return new TextObject({ ...init, broken: String(e) }, clock, measure);
   }
 }

@@ -12,6 +12,7 @@ import { defaultPage, migrateProto, type NewPageParams } from '../model/migrate'
 import { ANNOTATIONS_KEY, Page, type StoredPage } from '../model/page';
 import { TEST_CANVASES, TEST_GENERATOR_VERSION, TEST_SEED, generateTestCanvas, testCanvasRect } from '../model/testPage';
 import { MetaKey, PageStore, SaveScheduler, readProtoDb } from './storage';
+import { measureTyped } from './textMetrics';
 
 const SAVE_DEBOUNCE_MS = 800;
 const MANIFEST_KEY = '#manifest';
@@ -114,7 +115,7 @@ async function pageFromStoredAsync(s: StoredPage, errors: string[], progress?: (
       await nextFrame();
     }
   }
-  return Page.fromStored(s, errors, Date.now, undefined, (b) => decoded.get(b) ?? decodeInk(b));
+  return Page.fromStored(s, errors, Date.now, undefined, (b) => decoded.get(b) ?? decodeInk(b), measureTyped);
 }
 
 async function ensureMeta(store: PageStore): Promise<{ deviceId: string; projectId: string }> {
@@ -138,7 +139,7 @@ export interface OpenResult {
 
 function memoryOnly(errors: string[], onError: (e: unknown) => void): OpenResult {
   const params: NewPageParams = { pageId: newId(), projectId: newId(), title: USER_PAGE_TITLE, newId: () => newId(), now: Date.now() };
-  return { session: new PageSession(Page.fromStored(defaultPage(params)), null, onError), deviceId: '—', errors, origin: 'memory' };
+  return { session: new PageSession(Page.fromStored(defaultPage(params), [], Date.now, undefined, decodeInk, measureTyped), null, onError), deviceId: '—', errors, origin: 'memory' };
 }
 
 /**
@@ -168,7 +169,7 @@ export async function openUserPage(onError: (e: unknown) => void): Promise<OpenR
     const proto = await readProtoDb();
     const params: NewPageParams = { pageId: newId(), projectId, title: USER_PAGE_TITLE, newId: () => newId(), now: Date.now() };
     const stored = proto ? migrateProto(proto, params) : defaultPage(params);
-    const page = Page.fromStored(stored, errors);
+    const page = Page.fromStored(stored, errors, Date.now, undefined, decodeInk, measureTyped);
     await store.savePage(stored, { [MetaKey.userPageId]: params.pageId, [MetaKey.protoMigrated]: proto !== null });
     return { session: new PageSession(page, store, onError), deviceId, errors, origin: proto ? 'migrated' : 'created' };
   } catch (e) {
@@ -233,7 +234,7 @@ export async function openTestPage(
     const strokes = generateTestCanvas(TEST_SEED, i);
     objects.push(new CanvasObject({ id: newId(), bounds: testCanvasRect(i), z: i, updatedAt: now, strokes, encoded: encodeInk(strokes) }));
   }
-  const page = new Page({ pageId: newId(), projectId: String(projectId), title: TEST_PAGE_TITLE, objects });
+  const page = new Page({ pageId: newId(), projectId: String(projectId), title: TEST_PAGE_TITLE, objects, measure: measureTyped });
   if (store) {
     progress('Сохранение тестовой страницы…');
     await nextFrame();

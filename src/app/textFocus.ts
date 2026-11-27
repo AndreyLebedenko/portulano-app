@@ -4,7 +4,8 @@
 // the cursor, or in place of the selected word. A pen TAP on the block moves the cursor or selects a word (step
 // 3.2; the hit rule is pure, model/textCursor.ts); with a handwritten word selected the zone
 // shows it large as a sample and a pass of dashes only cuts it (step 3.4); the pen elsewhere outside the
-// zone does nothing. Camera and framing are pure functions in view/layout.ts;
+// zone does nothing. Words typed with the keyboard (step 3.5, textTyping.ts) go to the same cursor; while
+// the on-screen keyboard is open the zone is hidden. Camera and framing are pure functions in view/layout.ts;
 // drawing is in textFocusView.ts.
 
 import { ActiveStroke } from '../ink/activeStroke';
@@ -24,7 +25,8 @@ import { ZONE_BASELINE, ZONE_X_HEIGHT } from '../view/layout';
 import { CONSUMED, toLocal, type PenGesture, type PenHost } from './penTools';
 import { OutlineCache, drawLiveStroke, rectToScreen } from './render';
 import { COLORS } from './scene';
-import { DASH_ALPHA, drawCursor, drawInputZone, drawWordSelection, type ZoneSample } from './textFocusView';
+import { DASH_ALPHA, drawCursor, drawDraftMark, drawInputZone, drawWordSelection, type ZoneSample } from './textFocusView';
+import { Typing } from './textTyping';
 
 /** Guides of the zone for normalization and for telling the space dash from ink. */
 const ZONE: ZoneMetrics = { baseline: ZONE_BASELINE, xHeight: ZONE_X_HEIGHT };
@@ -109,6 +111,10 @@ export class TextFocus {
   private selected: number | null = null;
   /** Sample of the selected handwritten word in the zone (derived: see `sample`). */
   private sampleCache: { glyph: InkGlyph; w: number; strokes: Stroke[]; outlines: OutlineCache } | null = null;
+  /** The word being typed with the keyboard (a draft of the block until it is finished). */
+  private readonly typing: Typing;
+  /** The on-screen keyboard is open: the zone is hidden and takes no pen strokes. */
+  private zoneHidden = false;
 
   /**
    * `zone`: the zone's current screen rectangle; `wordAdded`: the block changed — the
@@ -124,6 +130,21 @@ export class TextFocus {
   ) {
     const onWord = (s: Stroke[]) => this.commit(s);
     this.pause = pause ? pause(onWord) : new WordPause(onWord, undefined, WORD_PAUSE_MS, (s) => isSpaceDash(s, ZONE));
+    this.typing = new Typing({
+      block: () => this.obj,
+      page: () => this.host.page,
+      cursor: () => this.cursorIndex,
+      selected: () => this.selectedIndex,
+      moveTo: (index) => {
+        this.selected = null;
+        this.cursor = { index, lineStart: false };
+      },
+      endInk: () => this.pause.flush(),
+      record: (cmd, obj) => this.host.record(cmd, obj),
+      toast: (m) => this.host.toast(m),
+      ceilingText: () => this.host.ceilingText,
+      changed: () => this.typedChanged(),
+    });
   }
 
   get block(): TextObject | null {
@@ -140,10 +161,30 @@ export class TextFocus {
     return Math.min(this.cursor.index, this.obj?.items.length ?? 0);
   }
 
+  /**
+   * Gap of the cursor in the flow as it is drawn: after the word being typed (once it has letters),
+   * otherwise the committed gap.
+   */
+  private get displayCursor(): { index: number; lineStart: boolean } {
+    const d = this.typing.draft;
+    if (d && d.text !== '') return { index: d.index + 1, lineStart: false };
+    return { index: this.cursorIndex, lineStart: this.cursor.lineStart };
+  }
+
   /** Where the cursor is drawn (block coordinates: x, line index), or null outside a text block. */
   get cursorPlace(): { x: number; line: number } | null {
     const o = this.obj;
-    return o ? cursorSpot(o.layout, o.widthsOf(), { index: this.cursorIndex, lineStart: this.cursor.lineStart }) : null;
+    return o ? cursorSpot(o.layout, o.widthsOf(), this.displayCursor) : null;
+  }
+
+  /** Text of the word being typed ('' when none): the keyboard field mirrors it. */
+  get typedText(): string {
+    return this.typing.text;
+  }
+
+  /** The zone is hidden (the on-screen keyboard is open). */
+  get zoneIsHidden(): boolean {
+    return this.zoneHidden;
   }
 
   /** The selected word, or null. */
@@ -175,6 +216,8 @@ export class TextFocus {
 
   enter(obj: TextObject): void {
     this.pause.discard();
+    this.typing.discard();
+    this.zoneHidden = false;
     this.obj = obj;
     this.selected = null;
     this.cursor = { index: obj.items.length, lineStart: false }; // at the end of the flow
@@ -187,14 +230,58 @@ export class TextFocus {
    */
   exit(): void {
     this.pause.flush();
+    this.typing.finish();
     this.obj = null;
     this.selected = null;
     this.stateChanged();
   }
 
-  /** Ends the word in the zone now (before undo/redo). */
+  /** Ends the word in the zone and the word being typed now (before undo/redo). */
   flush(): void {
     this.pause.flush();
+    this.typing.finish();
+  }
+
+  /**
+   * The keyboard field holds `raw` now (the whole value, see Typing.set): finished words go into
+   * the flow one step each, the rest is the word being typed. `composing`: an input method is still building it.
+   */
+  type(raw: string, composing = false): void {
+    this.typing.set(raw, composing);
+  }
+
+  /** Backspace with the field empty: deletes the selected or the handwritten word before the cursor, or reopens the typed one. */
+  typeBackspace(): void {
+    this.typing.backspace();
+  }
+
+  /** Ends the word being typed (closing the keyboard): one step of the history. */
+  finishTyping(): void {
+    this.typing.finish();
+  }
+
+  /**
+   * The zone goes away while the on-screen keyboard is open and comes back after. A handwritten
+   * pass still in it ends first (it is inserted), so nothing written is left hanging.
+   */
+  setZoneHidden(hidden: boolean): void {
+    if (hidden === this.zoneHidden) return;
+    if (hidden) this.pause.flush();
+    this.zoneHidden = hidden;
+    this.host.redrawMain();
+    this.stateChanged();
+  }
+
+  /** Scrolls the line of the cursor into view (the keyboard opened, the block grew). */
+  revealCursor(): void {
+    const o = this.obj;
+    if (o && !o.broken) this.wordAdded(o, this.cursorLineRect(o));
+  }
+
+  private typedChanged(): void {
+    this.host.redrawMain();
+    this.stateChanged();
+    this.revealCursor();
   }
 
   /**
@@ -218,11 +305,12 @@ export class TextFocus {
     const z = this.zone();
     const obj = this.obj;
     if (!obj || !first) return null;
-    if (rectContains(z, first)) {
+    if (!this.zoneHidden && rectContains(z, first)) {
       if (obj.broken) {
         this.host.toast('Блок не прочитался и открыт только для просмотра');
         return CONSUMED;
       }
+      this.typing.finish(); // typing and a handwritten pass never mix: the typed word ends first
       return new ZoneStroke(this.pause, this.host, { x: z.x, y: z.y, scale: 1 }, points);
     }
     if (!obj.broken && rectContains(this.tapRegion(obj), first)) return new TapGesture(first, (p) => this.tap(p));
@@ -231,7 +319,7 @@ export class TextFocus {
 
   /** Does a double-tap at screen point `p` leave focus (outside the tap region of the block, see tapRegion, and outside the zone)? */
   exitsOnDoubleTap(p: Vec, pageCam: Camera): boolean {
-    return this.obj !== null && !rectContains(this.tapRegion(this.obj, pageCam), p) && !rectContains(this.zone(), p);
+    return this.obj !== null && !rectContains(this.tapRegion(this.obj, pageCam), p) && (this.zoneHidden || !rectContains(this.zone(), p));
   }
 
   /**
@@ -240,6 +328,7 @@ export class TextFocus {
    */
   deleteSelected(): void {
     this.pause.flush();
+    this.typing.finish();
     const obj = this.obj;
     const i = this.selectedIndex;
     if (!obj || i === null) return;
@@ -269,6 +358,7 @@ export class TextFocus {
    */
   private tap(p: Vec): void {
     this.pause.flush();
+    this.typing.finish();
     const obj = this.obj;
     if (!obj || obj.broken) return;
     const cam = this.host.pageCam;
@@ -349,7 +439,7 @@ export class TextFocus {
   draw(ctx: CanvasRenderingContext2D, mix: number): void {
     const obj = this.obj;
     if (!obj) return;
-    drawInputZone(ctx, this.zone(), this.pause.strokes, mix, (s) => isSpaceDash(s, ZONE), this.currentSample());
+    if (!this.zoneHidden) drawInputZone(ctx, this.zone(), this.pause.strokes, mix, (s) => isSpaceDash(s, ZONE), this.currentSample());
     if (obj.broken) return;
     const cam = this.host.pageCam;
     const b = obj.bounds;
@@ -357,7 +447,12 @@ export class TextFocus {
     const at = (x: number, y: number) => ({ x: (b.x + x) * s + cam.x, y: (b.y + y) * s + cam.y });
     const widths = obj.widthsOf();
     const sel = this.selectedIndex;
-    if (sel !== null) {
+    const d = this.typing.draft;
+    if (d && d.text !== '') {
+      const r = wordRect(obj.layout, widths, d.index); // the word being typed is underlined
+      drawDraftMark(ctx, { ...at(r.x, r.y), w: r.w * s, h: r.h * s }, mix);
+    }
+    if (sel !== null && !(d && d.text !== '')) {
       const r = wordRect(obj.layout, widths, sel);
       drawWordSelection(ctx, { ...at(r.x, r.y), w: r.w * s, h: r.h * s }, mix);
     } else {

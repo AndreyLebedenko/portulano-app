@@ -6,6 +6,7 @@ import { THUMB_MAX_SIDE } from '../format/wbpage';
 import { colorToCss, type Stroke } from '../ink/stroke';
 import { CANVAS_BG, FRAME_COLOR } from '../model/canvasObject';
 import type { Page } from '../model/page';
+import { TEXT_FONT_SIZE, typedFont } from '../model/textFlow';
 import type { Camera } from '../view/camera';
 
 function drawPolylines(ctx: CanvasRenderingContext2D, strokes: readonly Stroke[], cam: Camera): void {
@@ -43,7 +44,18 @@ export async function renderThumb(page: Page, maxSide = THUMB_MAX_SIDE): Promise
     if (o.kind === 'text') {
       // Words at their laid-out places (a long word may run past the right edge).
       o.forEachWord((it, wx, base) => {
-        if (it.type === 'ink') drawPolylines(ctx, it.strokes, { x: (wx - b.x) * scale, y: (base - b.y) * scale, scale });
+        if (it.type === 'ink') {
+          drawPolylines(ctx, it.strokes, { x: (wx - b.x) * scale, y: (base - b.y) * scale, scale });
+        } else {
+          // Typed words at the same place and size as in the page, as plain text.
+          ctx.save();
+          ctx.translate((wx - b.x) * scale, (base - b.y) * scale);
+          ctx.scale(scale, scale);
+          ctx.fillStyle = '#1d1d1f';
+          ctx.font = typedFont(TEXT_FONT_SIZE);
+          ctx.fillText(it.text, 0, 0);
+          ctx.restore();
+        }
       });
     } else {
       ctx.save();
