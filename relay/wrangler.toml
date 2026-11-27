@@ -1,0 +1,20 @@
+# Реле пуш-презентации (шаг 9.2, Р-9.1). Подробности и команды — в README.md.
+name = "portulano-relay"
+main = "src/index.ts"
+compatibility_date = "2026-11-27"
+
+[[durable_objects.bindings]]
+name = "SHOWS"
+class_name = "Show"
+
+# Free plan Cloudflare: только Durable Objects на SQLite (new_sqlite_classes).
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Show"]
+
+[vars]
+# Откуда браузер может обращаться к реле (CORS): адрес PWA и локальная разработка.
+# Для проверки с iPad по локальной сети (npm run dev) добавьте http://<IP ПК>:5173.
+ALLOWED_ORIGINS = "https://andreylebedenko.github.io,http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173"
+
+# Секрет OWNER_KEY в файле не хранится: wrangler secret put OWNER_KEY (деплой), relay/.dev.vars (локально).
