@@ -37,6 +37,7 @@ body {
 
 /* UI outside #work: no double-tap zoom in a Safari tab. */
 #crumbs,
+#show,
 #exit,
 #penbar,
 #textbar,
@@ -103,10 +104,18 @@ button {
   display: none !important;
 }
 
-#crumbs {
+/* Top left: the screenshot for the push presentation (step 9.1); the crumbs stand to its right. */
+#show {
   position: fixed;
   top: calc(env(safe-area-inset-top) + 10px);
   left: 12px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.15);
+}
+
+#crumbs {
+  position: fixed;
+  top: calc(env(safe-area-inset-top) + 10px);
+  left: 116px;
   display: flex;
   align-items: center;
   gap: 4px;

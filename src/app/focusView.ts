@@ -75,9 +75,10 @@ export function focusPenGesture(
  * The focus layer of `b`: canvas background and strokes over the work area, dimming
  * outside the window, the window frame. `mix` (0…1) is its opacity during the enter
  * and exit animations, drawn over the page (where the page shows the same block as
- * vectors with the same camera, so the block itself does not flicker). Returns strokes drawn.
+ * vectors with the same camera, so the block itself does not flicker). `frame` false:
+ * no frame on the window edge (the screenshot of step 9.1 is content only). Returns strokes drawn.
  */
-export function drawFocusLayer(ctx: CanvasRenderingContext2D, b: CanvasObject, g: FocusGeometry, mix: number): number {
+export function drawFocusLayer(ctx: CanvasRenderingContext2D, b: CanvasObject, g: FocusGeometry, mix: number, frame = true): number {
   if (mix <= 0) return 0;
   const { work: w, window: r } = g;
   ctx.save();
@@ -94,10 +95,12 @@ export function drawFocusLayer(ctx: CanvasRenderingContext2D, b: CanvasObject, g
   ctx.rect(r.x, r.y, r.w, r.h);
   ctx.fillStyle = `rgba(${FOCUS_DIM_RGB}, ${FOCUS_DIM_ALPHA * mix})`;
   ctx.fill('evenodd');
-  ctx.globalAlpha = mix;
-  ctx.strokeStyle = FOCUS_FRAME_COLOR;
-  ctx.lineWidth = FOCUS_FRAME_WIDTH;
-  ctx.strokeRect(r.x, r.y, r.w, r.h);
+  if (frame) {
+    ctx.globalAlpha = mix;
+    ctx.strokeStyle = FOCUS_FRAME_COLOR;
+    ctx.lineWidth = FOCUS_FRAME_WIDTH;
+    ctx.strokeRect(r.x, r.y, r.w, r.h);
+  }
   ctx.restore();
   return drawn;
 }

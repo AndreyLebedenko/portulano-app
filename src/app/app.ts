@@ -43,6 +43,7 @@ import { PreviewManager } from './previews';
 import type { TransferHost } from './pageTransfer';
 import { SelectTool, type SelectHost } from './selectTool';
 import { PageSession, TEST_PAGE_TITLE, openTestPage, openUserPage } from './session';
+import { ShowButton, type SnapshotScene } from './snapshot';
 import { TextFocus } from './textFocus';
 import { Toast, Toolbars, initialTools, renderCrumbs } from './toolbars';
 
@@ -119,11 +120,13 @@ export class App {
   private readonly keyboard = new KeyboardController({
     target: this.text,
     layout: (open, height) => this.keyboardLayout(open, height),
-    keepFocus: [$('work'), $('textbar')],
+    keepFocus: [$('work'), $('textbar'), $('show')],
   });
 
   private readonly previews = new PreviewManager();
   private previewVersion = 0;
+  /** "Показать": the screenshot of the content on the screen (snapshot.ts); redraws the screen after it only to free outline caches. */
+  private readonly show = new ShowButton($('show') as HTMLButtonElement, () => this.snapshotScene(), (m) => this.toast(m), () => (this.mainDirty = true));
   private readonly minimap: MinimapView;
   private mainDirty = true;
   private activeDirty = false;
@@ -231,6 +234,27 @@ export class App {
   private focusCamera(b: Block): Camera {
     if (b.kind === 'text') return textFocusFrame(b.bounds, this.W, this.H, this.bars, PAGE_SCALE, this.zoneH());
     return focusFrame(b.bounds, this.W, this.H, this.bars, FOCUS_FILL, PAGE_SCALE);
+  }
+
+  /** What the screen shows now, read-only: the frame of "Показать" is drawn from it anew (never copied from the screen canvas). */
+  private snapshotScene(): SnapshotScene | null {
+    const page = this.page;
+    if (!page) return null;
+    const text = this.focus?.kind === 'text';
+    return {
+      mode: text ? 'text' : this.focus ? 'canvas' : 'page',
+      page,
+      pageCam: this.pageCam,
+      inner: this.inner,
+      vectorObj: this.vectorBlock,
+      mix: this.mix,
+      W: this.W,
+      H: this.H,
+      dpr: this.dpr,
+      bars: this.bars,
+      zoneH: text ? this.zoneH() : 0,
+      previews: this.previews,
+    };
   }
 
   private focusGeometry(b: Block) {
@@ -695,6 +719,7 @@ export class App {
     const ready = this.session !== null;
     this.refreshButtons();
     this.measureBars();
+    this.show.setVisible(ready);
     $('exit').classList.toggle('hidden', !inFocus);
     $('crumbs').classList.toggle('hidden', !inFocus);
     this.minimap.setVisible(!inFocus && ready);
@@ -732,6 +757,7 @@ export class App {
       deviceId: this.deviceId,
       extra: this.diagExtra(),
       errors: this.errors,
+      snapshot: this.show.last,
     }),
     checkTarget: () => this.focus ?? this.lastFocused,
     session: () => this.session,

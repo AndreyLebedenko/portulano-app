@@ -7,6 +7,7 @@
 import { WBPAGE_EXT, readWbpage, writeWbpage } from '../format/wbpage';
 import { decodeInk } from '../ink/codec';
 import { Page } from '../model/page';
+import { download } from './fileDownload';
 import { replaceUserPage, type PageSession } from './session';
 import { measureTyped } from './textMetrics';
 import { renderThumb } from './thumb';
@@ -33,17 +34,6 @@ export function exportFileName(title: string, now: Date): string {
   const pad = (n: number) => String(n).padStart(2, '0');
   const date = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
   return `${t || date}${WBPAGE_EXT}`;
-}
-
-function download(file: File): void {
-  const url = URL.createObjectURL(file);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = file.name;
-  document.body.append(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
 export class PageTransfer {

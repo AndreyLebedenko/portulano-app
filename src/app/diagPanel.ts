@@ -7,6 +7,7 @@ import { LONG_FRAME_WINDOW, type Diagnostics } from './diagnostics';
 import { PREVIEW_BUDGET_BYTES } from './previewPlan';
 import type { PreviewStats } from './previews';
 import type { PageSession } from './session';
+import { snapshotLine, type LastSnapshot } from './snapshot';
 
 export interface DiagState {
   diag: Diagnostics;
@@ -23,6 +24,8 @@ export interface DiagState {
   /** Version, offline shell, storage (shell.ts). */
   extra?: readonly string[];
   errors: readonly string[];
+  /** The last frame of "Показать" (step 9.1). */
+  snapshot?: LastSnapshot | null;
 }
 
 const f = (v: number | undefined, digits = 2) => (v === undefined || Number.isNaN(v) ? '—' : v.toFixed(digits));
@@ -44,6 +47,7 @@ export function diagText(now: number, s: DiagState): string {
     `FPS: ${d.fps(now)}   Самый долгий кадр (из ${LONG_FRAME_WINDOW}): интервал ${f(longest.interval, 1)} мс, работа ${f(longest.work, 1)} мс`,
     `Превью: ${ps.count} в памяти, ${mb(ps.bytes)} МБ из ${mb(PREVIEW_BUDGET_BYTES)}; в очереди ${ps.queued}${ps.building ? ', строится' : ''}`,
     `Масштаб страницы: ×${f(s.pageScale, 3)}` + (s.block ? `   внутри блока: ×${f(s.innerScale, 2)}` : ''),
+    snapshotLine(s.snapshot ?? null),
   ];
   if (s.page) {
     const b = s.page.bounds;

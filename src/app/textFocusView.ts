@@ -15,8 +15,8 @@ const ZONE_BG = '#f4f7fb';
 const ZONE_EDGE = '#c3cad6';
 const GUIDE = '#9db7e0';
 
-/** Dims the work area outside the block window and frames the window; `mix` 0…1 fades it in/out. */
-export function drawTextFocusLayer(ctx: CanvasRenderingContext2D, g: FocusGeometry, mix: number): void {
+/** Dims the work area outside the block window and frames the window (`frame` false: only the dimming, for the screenshot of step 9.1); `mix` 0…1 fades it in/out. */
+export function drawTextFocusLayer(ctx: CanvasRenderingContext2D, g: FocusGeometry, mix: number, frame = true): void {
   if (mix <= 0) return;
   const { work: w, window: r } = g;
   ctx.save();
@@ -25,10 +25,12 @@ export function drawTextFocusLayer(ctx: CanvasRenderingContext2D, g: FocusGeomet
   ctx.rect(r.x, r.y, r.w, r.h);
   ctx.fillStyle = `rgba(${FOCUS_DIM_RGB}, ${TEXT_DIM_ALPHA * mix})`;
   ctx.fill('evenodd');
-  ctx.globalAlpha = mix;
-  ctx.strokeStyle = FOCUS_FRAME_COLOR;
-  ctx.lineWidth = FOCUS_FRAME_WIDTH;
-  ctx.strokeRect(r.x, r.y, r.w, r.h);
+  if (frame) {
+    ctx.globalAlpha = mix;
+    ctx.strokeStyle = FOCUS_FRAME_COLOR;
+    ctx.lineWidth = FOCUS_FRAME_WIDTH;
+    ctx.strokeRect(r.x, r.y, r.w, r.h);
+  }
   ctx.restore();
 }
 

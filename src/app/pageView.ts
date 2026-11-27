@@ -40,6 +40,12 @@ export interface PageFrame {
   previews: PreviewManager;
   /** Block being moved/resized with the "Выбор" tool (the model changes at pen up). */
   drag?: DragOverride | null;
+  /**
+   * Content only, for the screenshot of step 9.1 (snapshot.ts): no frame around the
+   * focus window; previews are only looked at (nothing is requested or collected) and
+   * a block without a fresh preview is drawn from vectors, never as a placeholder.
+   */
+  snapshot?: boolean;
 }
 
 export interface PageFrameResult {
@@ -55,11 +61,12 @@ export function renderPage(ctx: CanvasRenderingContext2D, f: PageFrame, keepVect
   const clip: Rect = { x: 0, y: 0, w: W, h: H };
   ctx.fillStyle = '#e9ecf1';
   ctx.fillRect(0, 0, W, H);
+  const snap = f.snapshot === true;
   const fb = f.mix > 0 ? f.vectorObj : null;
   const geom = fb && focusGeometry(pageCam, fb.bounds, f.inner, W, H, f.bars);
   if (fb?.kind === 'canvas' && geom && f.mix >= 1) {
     // Fully in focus: only the canvas over the work area, the page around is not drawn.
-    const n = drawFocusLayer(ctx, fb, geom, 1);
+    const n = drawFocusLayer(ctx, fb, geom, 1, !snap);
     return { vectorDrawn: new Set([fb]), focusStrokes: n, annotationStrokes: 0 };
   }
   drawGrid(ctx, pageCam, W, H);
@@ -69,7 +76,7 @@ export function renderPage(ctx: CanvasRenderingContext2D, f: PageFrame, keepVect
   const margin = Math.max(view.w, view.h) * PREFETCH_MARGIN;
   const screenDensity = pageCam.scale * f.dpr;
   const result: PageFrameResult = { vectorDrawn: new Set(), focusStrokes: 0, annotationStrokes: 0 };
-  f.previews.beginCollect();
+  if (!snap) f.previews.beginCollect();
   let focusLod: RenderLod | null = null;
   let dragLod: RenderLod | null = null;
 
@@ -77,12 +84,23 @@ export function renderPage(ctx: CanvasRenderingContext2D, f: PageFrame, keepVect
     const distance = rectDistance(obj.bounds, view);
     if (distance > margin) continue;
     const visible = distance === 0;
+    if (snap && !visible) continue; // nothing is prefetched for a frame
     const lod: RenderLod = { cam: pageCam, clip, mode: 'placeholder' };
     if (obj === f.vectorObj) {
       lod.mode = 'vector';
       lod.inner = f.inner;
     } else if (obj.kind === 'text' || obj.strokes.length === 0) {
       lod.mode = 'vector'; // nothing to draw but the background
+    } else if (snap) {
+      // What the screen shows when its preview is current; otherwise vectors (the frame is never worse than the screen).
+      const choice = chooseLod(obj.bounds, screenDensity);
+      const bitmap = f.previews.bitmap(obj);
+      if (choice.kind === 'preview' && bitmap && f.previews.fresh(obj)) {
+        lod.mode = 'preview';
+        lod.preview = bitmap;
+      } else {
+        lod.mode = 'vector';
+      }
     } else {
       const choice = chooseLod(obj.bounds, screenDensity);
       const bitmap = f.previews.bitmap(obj);
@@ -131,8 +149,8 @@ export function renderPage(ctx: CanvasRenderingContext2D, f: PageFrame, keepVect
       result.focusStrokes = fb.render(ctx, focusLod);
       result.vectorDrawn.add(fb);
     }
-    if (fb.kind === 'canvas') result.focusStrokes += drawFocusLayer(ctx, fb, geom, f.mix);
-    else drawTextFocusLayer(ctx, geom, f.mix);
+    if (fb.kind === 'canvas') result.focusStrokes += drawFocusLayer(ctx, fb, geom, f.mix, !snap);
+    else drawTextFocusLayer(ctx, geom, f.mix, !snap);
   }
   return result;
 }
