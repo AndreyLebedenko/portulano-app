@@ -315,6 +315,15 @@ describe('the place of a pasted block', () => {
 
 // ---------- the commands ----------
 
+/** The members of the host for canvas focus (10.2) in the tests of blocks: no canvas in focus. */
+const noCanvas = {
+  canvas: () => null,
+  itemSelection: () => null,
+  canvasView: () => ({ view: { x: 0, y: 0, w: 1, h: 1 }, scale: 1 }),
+  deleteItems: () => {},
+  showPastedItems: () => {},
+};
+
 const fakeEl = () => ({ appendChild() {}, classList: { toggle() {} }, style: {}, offsetWidth: 0, offsetHeight: 0 }) as unknown as HTMLElement;
 
 function rig(view: Rect = { x: 0, y: 0, w: 2000, h: 1200 }) {
@@ -348,6 +357,7 @@ function rig(view: Rect = { x: 0, y: 0, w: 2000, h: 1200 }) {
   const picture = vi.fn(async () => ({ blob: new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: 'image/png' }), width: 1280, height: 840 }));
   let refreshed = 0;
   const host: ClipboardHost = {
+    ...noCanvas,
     page: () => state.page,
     focusKind: () => state.focus,
     selected: () => tool.selected,
@@ -450,12 +460,12 @@ describe('commands of the clipboard', () => {
     expect(second).toEqual({ x: first.x + PASTE_OFFSET, y: first.y + PASTE_OFFSET, w: 640, h: 420 });
   });
 
-  it('the original in sight: next to it; out of sight or on another page: the centre', () => {
+  it('"Вставить" always goes to the centre of the visible area, also when the original is in sight; on another page too', () => {
     const r = rig();
     r.tool.select(r.a);
     r.ctl.copy();
-    r.ctl.paste();
-    expect(r.tool.selected!.bounds).toMatchObject({ x: 148, y: 148 });
+    r.ctl.paste(); // the original is in sight
+    expect(r.tool.selected!.bounds).toMatchObject({ x: 1000 - 320, y: 600 - 210 });
     r.state.view = { x: 6000, y: 0, w: 2000, h: 1200 }; // the original is not on the screen
     r.ctl.paste();
     expect(r.tool.selected!.bounds).toMatchObject({ x: 7000 - 320, y: 600 - 210 });
@@ -465,6 +475,22 @@ describe('commands of the clipboard', () => {
     r.ctl.paste();
     expect(other.live).toHaveLength(1);
     expect(other.live[0]!.bounds).toMatchObject({ x: 500 - 320, y: 400 - 210 });
+  });
+
+  it('"Дублировать": next to the original when it is in sight, in the centre when it is not (the keys the same)', () => {
+    const r = rig();
+    r.tool.select(r.a);
+    r.ctl.duplicate();
+    expect(r.tool.selected!.bounds).toMatchObject({ x: 100 + PASTE_OFFSET, y: 100 + PASTE_OFFSET });
+    r.tool.select(r.a);
+    r.state.view = { x: 6000, y: 0, w: 2000, h: 1200 }; // the original is not on the screen
+    r.ctl.duplicate();
+    expect(r.tool.selected!.bounds).toMatchObject({ x: 7000 - 320, y: 600 - 210 });
+    expect(r.history.sizes.undo).toBe(2); // one step each
+    r.tool.select(r.a);
+    r.state.view = { x: 0, y: 0, w: 2000, h: 1200 };
+    r.ctl.key({ key: 'd', metaKey: true, ctrlKey: false, altKey: false, shiftKey: false, preventDefault() {} });
+    expect(r.tool.selected!.bounds).toMatchObject({ x: 100 + PASTE_OFFSET * 2, y: 100 + PASTE_OFFSET * 2 }); // the first copy lies at +48: the next step
   });
 
   it('past the ceiling: a toast, nothing changes (no block, no history step)', () => {
@@ -494,6 +520,7 @@ describe('commands of the clipboard', () => {
     await settle();
     const again = new ClipboardController(
       {
+        ...noCanvas,
         page: () => r.page,
         focusKind: () => 'page',
         selected: () => null,
@@ -581,6 +608,7 @@ describe('the PNG in the system clipboard', () => {
       r.tool.select(r.a);
       const ctl = new ClipboardController(
         {
+          ...noCanvas,
           page: () => r.page,
           focusKind: () => 'page',
           selected: () => r.tool.selected,

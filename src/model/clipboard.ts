@@ -7,14 +7,16 @@
 // image, after the MVP) is copied and pasted by implementing PageObject and registering
 // its reviver, with no change to this file.
 //
-// Kinds of content: `blocks` is implemented (10.1); `canvas-items` (strokes of a lasso,
-// 10.2, later images of a canvas) and `flow-items` (a word of a text block, 10.3) are
-// declared so that the stored record does not change when they come: a stored record of
-// a kind that is not implemented yet reads as an empty clipboard.
+// Kinds of content: `blocks` (10.1) and `canvas-items` (10.2: the items of a lasso selection of
+// a canvas, strokes now and an image underlay later; each item kind is registered in canvasItems.ts and
+// is stored as the bytes of its own kind, strokes as an .ink file) are implemented; `flow-items` (a word
+// of a text block, 10.3) is declared so that the stored record does not change when it comes: a stored
+// record of a kind that is not implemented yet reads as an empty clipboard.
 //
 // Pure functions, no DOM; the IndexedDB side is app/clipboardStore.ts.
 
 import type { Rect, Vec } from '../view/camera';
+import { canvasItemKind, groupsRect, shiftGroups, type ItemGroup } from './canvasItems';
 import { unionRects } from './growth';
 import { parseObjectRecord } from './page';
 import { inkRefFor, type ObjectRecord, type PageObject, type SerializedObject } from './pageObject';
@@ -24,7 +26,7 @@ export const CLIPBOARD_VERSION = 1;
 
 export type ClipboardKind = 'blocks' | 'canvas-items' | 'flow-items';
 
-/** Where the content came from (to put a pasted copy next to its original when it is in sight). */
+/** Where the content came from (kept in the record; "Дублировать" does not need it: it knows its original from the selection). */
 export interface ClipboardSource {
   pageId: string;
   /** Ids of the copied objects on that page, as they were. */
@@ -41,8 +43,30 @@ export interface BlocksEntry {
   objects: SerializedObject[];
 }
 
-/** What the clipboard holds (the kinds of 10.2 and 10.3 will join this union). */
-export type ClipboardEntry = BlocksEntry;
+/** Items of one kind of a canvas, as bytes of that kind. */
+export interface ItemsBlob {
+  kind: string;
+  count: number;
+  data: Uint8Array;
+}
+
+/**
+ * Items of a canvas copied with the lasso. Their coordinates are relative to the top-left corner of the
+ * frame of the selection (`from`), so a paste only shifts them; `from` is also where the frame was in
+ * the source canvas (local coordinates); "Дублировать" puts its copy next to it when it is in sight.
+ */
+export interface CanvasItemsEntry {
+  version: number;
+  kind: 'canvas-items';
+  /** `ids` holds the id of the source canvas. */
+  source: ClipboardSource;
+  copiedAt: number;
+  from: Rect;
+  groups: ItemsBlob[];
+}
+
+/** What the clipboard holds (the kind of 10.3 will join this union). */
+export type ClipboardEntry = BlocksEntry | CanvasItemsEntry;
 
 const own = (b: Uint8Array): Uint8Array => b.slice();
 
@@ -61,9 +85,48 @@ export function blocksEntry(objects: readonly PageObject[], pageId: string, now:
   return { version: CLIPBOARD_VERSION, kind: 'blocks', source: { pageId, ids: live.map((o) => o.id) }, copiedAt: now, objects: serialized };
 }
 
-/** Bounding rectangle of the blocks of the entry, in the page coordinates they were copied from. */
+/** Bounding rectangle of the blocks of the entry, in the page coordinates they were copied from; null for other kinds of entry. */
 export function entryBounds(e: ClipboardEntry): Rect | null {
-  return unionRects(e.objects.filter((o) => o.record.deletedAt === undefined).map((o) => o.record.bounds));
+  return e.kind === 'blocks' ? unionRects(e.objects.filter((o) => o.record.deletedAt === undefined).map((o) => o.record.bounds)) : null;
+}
+
+/**
+ * The entry for items of a canvas (null when there is nothing to copy, a kind is not registered or an item
+ * cannot be put into bytes). `canvasId` is the canvas they are in. The items are stored relative to the
+ * top-left corner of their common frame; the entry owns its bytes.
+ */
+export function canvasItemsEntry(groups: readonly ItemGroup[], pageId: string, canvasId: string, now: number): CanvasItemsEntry | null {
+  const live = groups.filter((g) => g.items.length > 0);
+  const from = groupsRect(live);
+  if (!from || live.length === 0) return null;
+  try {
+    const blobs = shiftGroups(live, -from.x, -from.y).map((g): ItemsBlob => ({ kind: g.kind, count: g.items.length, data: canvasItemKind(g.kind)!.encode(g.items) }));
+    return { version: CLIPBOARD_VERSION, kind: 'canvas-items', source: { pageId, ids: [canvasId] }, copiedAt: now, from, groups: blobs };
+  } catch {
+    return null;
+  }
+}
+
+/** The items of the entry as they are in its bytes, relative to the corner of their frame (null when a kind is not registered or the bytes are damaged). */
+export function decodeItems(e: CanvasItemsEntry): ItemGroup[] | null {
+  try {
+    const out: ItemGroup[] = [];
+    for (const b of e.groups) {
+      const k = canvasItemKind(b.kind);
+      if (!k) return null;
+      const items = k.decode(b.data);
+      if (items.length !== b.count) return null;
+      out.push({ kind: b.kind, items });
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+/** Items from `decodeItems` as they lie with the corner of their frame at `at` (local coordinates of the canvas that gets them). */
+export function placeItems(relative: readonly ItemGroup[], at: Vec): ItemGroup[] {
+  return shiftGroups(relative, at.x, at.y);
 }
 
 // ---------- bytes (IndexedDB) ----------
@@ -75,20 +138,26 @@ interface HeaderJson {
   kind: string;
   source: ClipboardSource;
   copiedAt: number;
-  objects: { record: ObjectRecord; ink: number; flow?: number }[];
+  objects?: { record: ObjectRecord; ink: number; flow?: number }[];
+  /** Entry of canvas items: the frame and the kinds of items with their sizes in bytes. */
+  from?: Rect;
+  groups?: { kind: string; count: number; bytes: number }[];
 }
 
 /** The entry as one byte string: magic, header length, header (JSON, UTF-8), then the blobs one after another. */
 export function encodeEntry(e: ClipboardEntry): Uint8Array {
-  const header: HeaderJson = {
-    version: e.version,
-    kind: e.kind,
-    source: e.source,
-    copiedAt: e.copiedAt,
-    objects: e.objects.map((o) => ({ record: o.record, ink: o.ink.length, ...(o.flow ? { flow: o.flow.length } : {}) })),
-  };
+  const header: HeaderJson =
+    e.kind === 'blocks'
+      ? {
+          version: e.version,
+          kind: e.kind,
+          source: e.source,
+          copiedAt: e.copiedAt,
+          objects: e.objects.map((o) => ({ record: o.record, ink: o.ink.length, ...(o.flow ? { flow: o.flow.length } : {}) })),
+        }
+      : { version: e.version, kind: e.kind, source: e.source, copiedAt: e.copiedAt, from: e.from, groups: e.groups.map((g) => ({ kind: g.kind, count: g.count, bytes: g.data.length })) };
   const head = new TextEncoder().encode(JSON.stringify(header));
-  const blobs = e.objects.flatMap((o) => (o.flow ? [o.ink, o.flow] : [o.ink]));
+  const blobs = e.kind === 'blocks' ? e.objects.flatMap((o) => (o.flow ? [o.ink, o.flow] : [o.ink])) : e.groups.map((g) => g.data);
   const out = new Uint8Array(8 + head.length + blobs.reduce((n, b) => n + b.length, 0));
   out.set(MAGIC, 0);
   new DataView(out.buffer).setUint32(4, head.length);
@@ -102,10 +171,12 @@ export function encodeEntry(e: ClipboardEntry): Uint8Array {
 }
 
 const isLen = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0;
+const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
 /**
  * The entry from its bytes; null when they are not an entry of this version and a kind
- * that is implemented (garbage, damaged, written by a newer version): the clipboard is then empty.
+ * that is implemented (garbage, damaged, written by a newer version, items of a kind this
+ * version does not know): the clipboard is then empty.
  */
 export function decodeEntry(bytes: Uint8Array): ClipboardEntry | null {
   try {
@@ -115,26 +186,52 @@ export function decodeEntry(bytes: Uint8Array): ClipboardEntry | null {
     const h: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(8, 8 + headLen)));
     if (typeof h !== 'object' || h === null) return null;
     const o = h as Record<string, unknown>;
-    if (o.version !== CLIPBOARD_VERSION || o.kind !== 'blocks') return null;
+    if (o.version !== CLIPBOARD_VERSION) return null;
     const src = o.source as Record<string, unknown> | null;
     if (typeof src !== 'object' || src === null || typeof src.pageId !== 'string' || !Array.isArray(src.ids) || !src.ids.every((i) => typeof i === 'string')) return null;
-    if (typeof o.copiedAt !== 'number' || !Number.isFinite(o.copiedAt) || !Array.isArray(o.objects) || o.objects.length === 0) return null;
-    let at = 8 + headLen;
-    const objects: SerializedObject[] = [];
-    for (const [i, raw] of (o.objects as unknown[]).entries()) {
-      const r = raw as Record<string, unknown> | null;
-      if (typeof r !== 'object' || r === null || !isLen(r.ink) || (r.flow !== undefined && !isLen(r.flow))) return null;
-      const record = parseObjectRecord(r.record, i);
-      const ink = bytes.slice(at, (at += r.ink));
-      const flow = r.flow === undefined ? undefined : bytes.slice(at, (at += r.flow as number));
-      if (at > bytes.length) return null;
-      objects.push(flow ? { record, ink, flow } : { record, ink });
-    }
-    if (at !== bytes.length) return null;
-    return { version: CLIPBOARD_VERSION, kind: 'blocks', source: { pageId: src.pageId, ids: src.ids as string[] }, copiedAt: o.copiedAt, objects };
+    if (!isNum(o.copiedAt)) return null;
+    const source: ClipboardSource = { pageId: src.pageId, ids: src.ids as string[] };
+    if (o.kind === 'blocks') return decodeBlocks(bytes, 8 + headLen, o, source);
+    if (o.kind === 'canvas-items') return decodeCanvasItems(bytes, 8 + headLen, o, source);
+    return null;
   } catch {
     return null;
   }
+}
+
+function decodeBlocks(bytes: Uint8Array, start: number, o: Record<string, unknown>, source: ClipboardSource): BlocksEntry | null {
+  if (!Array.isArray(o.objects) || o.objects.length === 0) return null;
+  let at = start;
+  const objects: SerializedObject[] = [];
+  for (const [i, raw] of (o.objects as unknown[]).entries()) {
+    const r = raw as Record<string, unknown> | null;
+    if (typeof r !== 'object' || r === null || !isLen(r.ink) || (r.flow !== undefined && !isLen(r.flow))) return null;
+    const record = parseObjectRecord(r.record, i);
+    const ink = bytes.slice(at, (at += r.ink));
+    const flow = r.flow === undefined ? undefined : bytes.slice(at, (at += r.flow as number));
+    if (at > bytes.length) return null;
+    objects.push(flow ? { record, ink, flow } : { record, ink });
+  }
+  if (at !== bytes.length) return null;
+  return { version: CLIPBOARD_VERSION, kind: 'blocks', source, copiedAt: o.copiedAt as number, objects };
+}
+
+function decodeCanvasItems(bytes: Uint8Array, start: number, o: Record<string, unknown>, source: ClipboardSource): CanvasItemsEntry | null {
+  const f = o.from as Record<string, unknown> | null;
+  if (typeof f !== 'object' || f === null || !isNum(f.x) || !isNum(f.y) || !isNum(f.w) || !isNum(f.h) || f.w < 0 || f.h < 0) return null;
+  if (source.ids.length !== 1 || !Array.isArray(o.groups) || o.groups.length === 0) return null;
+  let at = start;
+  const groups: ItemsBlob[] = [];
+  for (const raw of o.groups as unknown[]) {
+    const g = raw as Record<string, unknown> | null;
+    if (typeof g !== 'object' || g === null || typeof g.kind !== 'string' || !isLen(g.count) || g.count === 0 || !isLen(g.bytes)) return null;
+    const data = bytes.slice(at, (at += g.bytes));
+    if (at > bytes.length) return null;
+    groups.push({ kind: g.kind, count: g.count, data });
+  }
+  if (at !== bytes.length) return null;
+  const e: CanvasItemsEntry = { version: CLIPBOARD_VERSION, kind: 'canvas-items', source, copiedAt: o.copiedAt as number, from: { x: f.x, y: f.y, w: f.w, h: f.h }, groups };
+  return decodeItems(e) ? e : null; // a kind that is not registered, or bytes that do not read, are an empty clipboard
 }
 
 // ---------- paste ----------
@@ -152,6 +249,7 @@ export interface PasteItem {
  * (dx, dy); the content is the same bytes. Deleted objects are not pasted.
  */
 export function pasteItems(e: ClipboardEntry, o: { makeId: () => string; z: number; now: number; dx: number; dy: number }): PasteItem[] {
+  if (e.kind !== 'blocks') return [];
   return e.objects
     .filter((s) => s.record.deletedAt === undefined)
     .map((s, i): PasteItem => {
@@ -199,16 +297,28 @@ export function pastePosition(size: { w: number; h: number }, view: Rect, anchor
   return null;
 }
 
-/** The original of the entry as it is now on this page (its live blocks together); null when it is not there (another page, deleted). */
-export function originalBounds(e: ClipboardEntry, page: { pageId: string; find(id: string): { deletedAt: number | undefined; bounds: Rect } | undefined }): Rect | null {
-  if (e.source.pageId !== page.pageId || e.source.ids.length === 0) return null;
-  const rects: Rect[] = [];
-  for (const id of e.source.ids) {
-    const o = page.find(id);
-    if (!o || o.deletedAt !== undefined) return null;
-    rects.push(o.bounds);
-  }
-  return unionRects(rects);
-}
-
 export const rectsIntersect = (a: Rect, b: Rect): boolean => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+// ---------- where to paste items of a canvas (local coordinates, deep zoom) ----------
+
+/**
+ * A pasted copy lands this far right and down from its original, in SCREEN px: the step is the same at every
+ * depth of the canvas (in local units it is this divided by the scale of the camera).
+ */
+export const ITEMS_OFFSET_PX = 24;
+
+/**
+ * Where the top-left corner of the frame of pasted items goes, local coordinates: the centre of `view` (the
+ * visible inner area of the canvas at the current depth), or, with an `anchor` (the original in sight), one
+ * `step` right and down from it. A place where the same items already lie (a copy pasted before: `taken`) is
+ * skipped along the diagonal, `step` at a time. There is no ceiling inside a canvas, so a place is always found.
+ */
+export function itemsPosition(size: { w: number; h: number }, view: Rect, anchor: Vec | null, step: number, taken: (p: Vec) => boolean): Vec {
+  const base: Vec = anchor ? { x: anchor.x + step, y: anchor.y + step } : { x: view.x + view.w / 2 - size.w / 2, y: view.y + view.h / 2 - size.h / 2 };
+  let p = base;
+  for (let k = 0; k < MAX_CASCADE; k++) {
+    p = { x: base.x + k * step, y: base.y + k * step };
+    if (!taken(p)) return p;
+  }
+  return p;
+}

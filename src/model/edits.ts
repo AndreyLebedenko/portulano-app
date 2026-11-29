@@ -6,8 +6,9 @@
 import { translateStroke, type Stroke } from '../ink/stroke';
 import type { Rect, Vec } from '../view/camera';
 import type { CanvasObject } from './canvasObject';
-import { entryBounds, pasteItems, type ClipboardEntry } from './clipboard';
-import { StrokesEdit, type Command, type History, type StrokeLayer } from './history';
+import { addGroups, type ItemGroup } from './canvasItems';
+import { decodeItems, entryBounds, pasteItems, placeItems, type ClipboardEntry } from './clipboard';
+import { StrokesEdit, type CanvasEdit, type Command, type History, type StrokeLayer } from './history';
 import { decodeInk } from '../ink/codec';
 import { reviveObject } from './objectKinds';
 import type { Block, Page } from './page';
@@ -79,6 +80,21 @@ export function pasteBlocks(page: Page, entry: ClipboardEntry, at: Vec): { objs:
   };
 }
 
+/**
+ * Pastes the canvas items of a clipboard entry into `canvas` with the top-left corner of their frame at `at`
+ * (local coordinates of the canvas): the items are new objects, the bytes are the same. ONE command in the
+ * history of the canvas: undo takes them all out, redo brings them back. Null when the entry holds no items,
+ * its bytes do not read, or the canvas is read-only (nothing changes then).
+ */
+export function pasteCanvasItems(canvas: CanvasObject, entry: ClipboardEntry, at: Vec): { groups: ItemGroup[]; cmd: CanvasEdit } | null {
+  if (entry.kind !== 'canvas-items' || canvas.broken) return null;
+  const relative = decodeItems(entry);
+  if (!relative) return null;
+  const groups = placeItems(relative, at);
+  const cmd = addGroups(canvas, groups);
+  return cmd ? { groups, cmd } : null;
+}
+
 /** Moves the block (content and contentHash unchanged). */
 export function moveBlock(obj: Block, to: Rect): Command | null {
   const from = { ...obj.bounds };
@@ -132,7 +148,7 @@ function translateOutline(o: Float64Array, dx: number, dy: number): Float64Array
 }
 
 /** The block's canvas history at the time of the (re)do — it may be created after the resize. */
-export type CanvasHistoryOf = () => History<StrokesEdit> | undefined;
+export type CanvasHistoryOf = () => History<CanvasEdit> | undefined;
 
 /** Replaces the canvas strokes by `f` of each, carrying cached outlines over (they are translation-invariant). */
 function shiftContent(obj: CanvasObject, f: (s: Stroke) => Stroke, dx: number, dy: number, history: CanvasHistoryOf): void {

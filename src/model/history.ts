@@ -71,6 +71,14 @@ export class History<C extends Command = Command> {
   }
 }
 
+/**
+ * What the history of a canvas holds: an edit of its content that follows a resize of the block
+ * (`remap` rewrites the strokes it keeps). A stroke-list edit, and a paste of canvas items (clipboard, step 10.2).
+ */
+export interface CanvasEdit extends Command {
+  remap(f: (s: Stroke) => Stroke): void;
+}
+
 /** Anything whose content is a replaceable stroke list (canvas, annotation layer). */
 export interface StrokeLayer {
   readonly strokes: readonly Stroke[];
@@ -83,7 +91,7 @@ export interface StrokeLayer {
  * both lists stroke by stroke (when a block resize shifts the canvas content, its
  * canvas history must follow, or undo would put strokes back at old coordinates).
  */
-export class StrokesEdit implements Command {
+export class StrokesEdit implements CanvasEdit {
   constructor(
     readonly target: string,
     private readonly layer: StrokeLayer,
@@ -108,22 +116,22 @@ export class StrokesEdit implements Command {
 /** Page history plus one history per canvas and per text block. */
 export class Histories {
   readonly page = new History();
-  private readonly canvases = new Map<string, History<StrokesEdit>>();
+  private readonly canvases = new Map<string, History<CanvasEdit>>();
   private readonly texts = new Map<string, History>();
 
   constructor(private readonly depth = HISTORY_DEPTH) {}
 
-  canvas(id: string): History<StrokesEdit> {
+  canvas(id: string): History<CanvasEdit> {
     let h = this.canvases.get(id);
     if (!h) {
-      h = new History<StrokesEdit>(this.depth);
+      h = new History<CanvasEdit>(this.depth);
       this.canvases.set(id, h);
     }
     return h;
   }
 
   /** Existing canvas history (no creation). */
-  peekCanvas(id: string): History<StrokesEdit> | undefined {
+  peekCanvas(id: string): History<CanvasEdit> | undefined {
     return this.canvases.get(id);
   }
 

@@ -8,7 +8,7 @@
 
 import type { InputPoint } from '../input/types';
 import { deleteBlock, moveBlock, resizeBlock, resizeShiftsContent } from '../model/edits';
-import type { History, StrokesEdit } from '../model/history';
+import type { CanvasEdit, History } from '../model/history';
 import type { Block } from '../model/page';
 import { canPlace } from '../model/growth';
 import { moveRect, resizeRect, type Handle } from '../model/placement';
@@ -31,7 +31,7 @@ export interface SelectActions {
 }
 
 export interface SelectHost extends PenHost {
-  canvasHistory(id: string): History<StrokesEdit> | undefined;
+  canvasHistory(id: string): History<CanvasEdit> | undefined;
   /** A block was resized (its preview is stale). */
   resized(obj: Block): void;
   enterFocus(obj: Block): void;

@@ -6,12 +6,19 @@
 // Size: the block at 2× (sharp on a retina screen) but never more than PNG_MAX_SIDE px on the longer
 // side (a 4 M pixel canvas is safe in Safari); a block larger than that is scaled down.
 //
+// The items of a lasso selection (step 10.2) are drawn the same way, alone, on an opaque WHITE background
+// (a transparent one would come out black in some apps) with a small margin; the size is 2× what the
+// selection has on the screen now, at most 2048 px on the longer side. Each kind of item draws itself
+// (model/canvasItems.ts).
+//
 // The write must start inside the tap that asked for the copy (Safari refuses a clipboard write that
 // comes later). The PNG takes time to encode, so the write is given the PROMISE of the picture:
 // `copyToSystem` calls the write synchronously and the picture is finished while the browser waits.
 // A failure (no API, refused, the picture could not be made) never reaches the author: the application
 // clipboard works without it; the reason goes to the diagnostics line.
 
+import { canvasItemKind, groupsRect, type ItemGroup } from '../model/canvasItems';
+import { CANVAS_BG } from '../model/canvasObject';
 import type { PageObject } from '../model/pageObject';
 import { domEnv, type SnapshotEnv } from './snapshot';
 
@@ -49,6 +56,51 @@ export async function blockPng(obj: PageObject, env: SnapshotEnv = domEnv): Prom
     return { blob, width, height };
   } finally {
     canvas.width = 0; // Safari keeps canvas memory until the canvas is shrunk
+    canvas.height = 0;
+  }
+}
+
+/** White border around the picture of selected items, px. */
+export const ITEMS_PNG_MARGIN = 8;
+
+/**
+ * Pixel size of the picture of items whose frame is w × h local units, and the scale it is drawn at
+ * (px per local unit): 2× what they have on the screen at `screenScale`, never more than BLOCK_PNG_MAX_SIDE
+ * on the longer side (the margin included).
+ */
+export function itemsPngSize(w: number, h: number, screenScale: number): { width: number; height: number; scale: number } {
+  const side = Math.max(w, h, 1e-9);
+  const scale = Math.min(BLOCK_PNG_SCALE * screenScale, (BLOCK_PNG_MAX_SIDE - 2 * ITEMS_PNG_MARGIN) / side);
+  return { width: Math.max(1, Math.round(w * scale) + 2 * ITEMS_PNG_MARGIN), height: Math.max(1, Math.round(h * scale) + 2 * ITEMS_PNG_MARGIN), scale };
+}
+
+/** The items alone (no canvas around them) as a PNG on white. The items are drawn at once (before the first await). */
+export async function itemsPng(groups: readonly ItemGroup[], screenScale: number, env: SnapshotEnv = domEnv): Promise<{ blob: Blob; width: number; height: number }> {
+  const r = groupsRect(groups);
+  if (!r) throw new Error('нечего рисовать: у выделенного нет границ');
+  const { width, height, scale } = itemsPngSize(r.w, r.h, screenScale);
+  const canvas = env.createCanvas(width, height);
+  let painted: Promise<Blob | null>;
+  try {
+    const ctx = canvas.getContext('2d', { alpha: false });
+    if (!ctx) throw new Error('не удалось создать холст для картинки выделенного');
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = CANVAS_BG;
+    ctx.fillRect(0, 0, width, height);
+    const cam = { x: ITEMS_PNG_MARGIN - r.x * scale, y: ITEMS_PNG_MARGIN - r.y * scale, scale };
+    for (const g of groups) canvasItemKind(g.kind)?.draw(ctx, g.items, cam, { x: 0, y: 0, w: width, h: height });
+    painted = new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+  } catch (e) {
+    canvas.width = 0;
+    canvas.height = 0;
+    throw e;
+  }
+  try {
+    const blob = await painted;
+    if (!blob) throw new Error('браузер не смог закодировать выделенное в PNG');
+    return { blob, width, height };
+  } finally {
+    canvas.width = 0;
     canvas.height = 0;
   }
 }

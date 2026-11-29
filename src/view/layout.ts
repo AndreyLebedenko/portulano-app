@@ -22,6 +22,14 @@ export function workArea(W: number, H: number, insets: Insets): Rect {
   return { x: 0, y: insets.top, w: W, h: Math.max(0, H - insets.top - insets.bottom) };
 }
 
+/**
+ * The work area as a rectangle in the LOCAL coordinates of the focused canvas, through its camera `cam`
+ * (local → screen; at deep zoom a few local units): what the author sees now, where pasted strokes go.
+ */
+export function localArea(cam: Camera, work: Rect): Rect {
+  return { x: (work.x - cam.x) / cam.scale, y: (work.y - cam.y) / cam.scale, w: work.w / cam.scale, h: work.h / cam.scale };
+}
+
 // ---------- text focus (Р-6.6, Р-5.4) ----------
 
 /** Height of the handwriting input zone at the bottom of the work area, screen px. */

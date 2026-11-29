@@ -1,8 +1,10 @@
 // Lasso in a focused canvas (Р-6.7, М-9): the pen draws a closed outline (dashed
 // while drawing); strokes with more than half of their points inside are selected,
-// highlighted, framed by a dashed rectangle with a "Удалить" button. A pen-down
-// inside the rectangle moves the selection (one history step per drag), outside it
-// starts a new lasso. Leaving focus or changing the tool clears the selection.
+// highlighted, framed by a dashed rectangle with the buttons "Копировать", "Вырезать",
+// "Дублировать" (the clipboard, step 10.2) and "Удалить". A pen-down inside the
+// rectangle moves the selection (one history step per drag), outside it starts a new
+// lasso. Leaving focus or changing the tool clears the selection. A tiny or a huge
+// selection keeps a frame that can be seen and grabbed (view/lassoFrame.ts).
 
 import { deleteSelected, lassoSelect, moveSelected, strokesBBox, type Pt } from '../ink/lasso';
 import type { Stroke } from '../ink/stroke';
@@ -11,6 +13,7 @@ import type { CanvasObject } from '../model/canvasObject';
 import { strokesEdit } from '../model/edits';
 import { rectContains, toScreen, toWorld, type Camera, type Rect } from '../view/camera';
 import type { Insets } from '../view/layout';
+import { lassoFrame } from '../view/lassoFrame';
 import type { PenGesture, PenHost } from './penTools';
 import { placeNear } from './selectTool';
 
@@ -23,6 +26,13 @@ const MOVE_SLOP_PX = 4;
 interface Selection {
   obj: CanvasObject;
   strokes: Set<Stroke>;
+}
+
+/** Commands of the selection panel that the clipboard carries out (clipboardController.ts). */
+export interface LassoActions {
+  copy(): void;
+  cut(): void;
+  duplicate(): void;
 }
 
 class LassoDraw implements PenGesture {
@@ -134,18 +144,43 @@ class LassoMove implements PenGesture {
 export class LassoTool {
   private sel: Selection | null = null;
 
+  /** `work`: the work area of focus on the screen (the frame of a selection is kept inside it); without it the frame is the true one. */
   constructor(
     private readonly host: PenHost,
     private readonly bar: HTMLElement,
+    actions?: LassoActions,
+    private readonly work?: () => Rect,
   ) {
-    const b = document.createElement('button');
-    b.textContent = 'Удалить';
-    b.addEventListener('click', () => this.deleteSelection());
-    bar.appendChild(b);
+    const mk = (label: string, onClick: () => void) => {
+      const b = document.createElement('button');
+      b.textContent = label;
+      b.addEventListener('click', onClick);
+      bar.appendChild(b);
+    };
+    if (actions) {
+      mk('Копировать', () => actions.copy());
+      mk('Вырезать', () => actions.cut());
+      mk('Дублировать', () => actions.duplicate());
+    }
+    mk('Удалить', () => this.deleteSelected());
   }
 
   get active(): boolean {
     return this.sel !== null;
+  }
+
+  /** The selected strokes of the canvas, in the order of the canvas; null when nothing is selected. */
+  get selection(): { obj: CanvasObject; strokes: Stroke[] } | null {
+    const s = this.sel;
+    if (!s) return null;
+    const strokes = s.obj.strokes.filter((k) => s.strokes.has(k));
+    return strokes.length > 0 ? { obj: s.obj, strokes } : null;
+  }
+
+  /** Selects these strokes of the canvas (pasted ones, for example). */
+  select(obj: CanvasObject, strokes: Iterable<Stroke>): void {
+    const set = new Set(strokes);
+    this.set(set.size > 0 ? { obj, strokes: set } : null);
   }
 
   set(sel: Selection | null): void {
@@ -161,13 +196,14 @@ export class LassoTool {
     this.host.redrawMain();
   }
 
-  /** Selection rectangle, screen px (`cam`: local → screen of the focused block). */
+  /** Selection rectangle, screen px (`cam`: local → screen of the focused block): the true one, or a frame that is seen and can be grabbed. */
   private screenRect(cam: Camera): Rect | null {
     const b = this.sel && strokesBBox(this.sel.strokes);
     if (!b) return null;
     const a = toScreen(cam, { x: b.minX, y: b.minY });
     const c = toScreen(cam, { x: b.maxX, y: b.maxY });
-    return { x: a.x, y: a.y, w: c.x - a.x, h: c.y - a.y };
+    const r = { x: a.x, y: a.y, w: c.x - a.x, h: c.y - a.y };
+    return lassoFrame(r, this.work?.() ?? { x: -Infinity, y: -Infinity, w: Infinity, h: Infinity });
   }
 
   /** Pen-down in the focused block `obj` with the lasso tool. */
@@ -180,7 +216,8 @@ export class LassoTool {
     return new LassoDraw(this, obj, cam, p);
   }
 
-  private deleteSelection(): void {
+  /** Deletes the selected strokes as one history step ("Удалить", and the second half of "Вырезать"). */
+  deleteSelected(): void {
     const s = this.sel;
     if (!s) return;
     const before = s.obj.strokes;

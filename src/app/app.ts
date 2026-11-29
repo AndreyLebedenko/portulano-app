@@ -2,12 +2,13 @@
 // Rendering of the page is in pageView.ts, previews in previews.ts, panels in
 // toolbars.ts, the minimap in minimapView.ts, loading/saving in session.ts, pen
 // gestures in penTools.ts / selectTool.ts / lassoTool.ts, text focus and its input
-// zone in textFocus.ts, the keyboard of a text block in keyboardInput.ts, copy and paste of blocks in
-// clipboardController.ts; logic lives in the pure modules (model/, view/, ink/, input/).
+// zone in textFocus.ts, the keyboard of a text block in keyboardInput.ts, copy and paste of blocks and of
+// the strokes of the lasso in clipboardController.ts; logic lives in the pure modules (model/, view/, ink/, input/).
 
 import type { Stroke } from '../ink/stroke';
 import { InputLayer } from '../input/dom';
 import type { InputEvent, InputPoint } from '../input/types';
+import { STROKE_KIND } from '../model/canvasItems';
 import type { CanvasObject } from '../model/canvasObject';
 import { createBlock, createText } from '../model/edits';
 import { MAX_PAGE_SIDE } from '../model/growth';
@@ -29,7 +30,7 @@ import {
   type Vec,
 } from '../view/camera';
 import { focusMotion, type Motion } from '../view/focusMotion';
-import { ZONE_H, focusFrame, revealEnd, scrollText, textFocusFrame, workArea, zoneRect, type Insets } from '../view/layout';
+import { ZONE_H, focusFrame, localArea, revealEnd, scrollText, textFocusFrame, workArea, zoneRect, type Insets } from '../view/layout';
 import { centerOn } from '../view/minimap';
 import { ClipboardController } from './clipboardController';
 import { ClipboardStore } from './clipboardStore';
@@ -120,12 +121,17 @@ export class App {
     cut: () => this.clipboard.cut(),
     duplicate: () => this.clipboard.duplicate(),
   });
-  /** Copy, cut, duplicate and paste of blocks (step 10.1); its record is kept on the device. */
+  /** Copy, cut, duplicate and paste of blocks (step 10.1) and of lasso strokes (10.2); its record is kept on the device. */
   private readonly clipboard = new ClipboardController(this.makeClipboardHost(), new ClipboardStore(() => PageStore.open()), {
     system: browserClipboard(),
     now: () => Date.now(),
   });
-  private readonly lasso = new LassoTool(this.host, $('lassobar'));
+  private readonly lasso = new LassoTool(
+    this.host,
+    $('lassobar'),
+    { copy: () => this.clipboard.copy(), cut: () => this.clipboard.cut(), duplicate: () => this.clipboard.duplicate() },
+    () => workArea(this.W, this.H, this.bars),
+  );
   private readonly text = new TextFocus(
     this.host,
     () => zoneRect(this.W, this.H, this.bars),
@@ -201,7 +207,7 @@ export class App {
 
     this.resize();
     window.addEventListener('resize', () => this.resize());
-    // Cmd/Ctrl + C, X, V, D of an external keyboard (outside focus; in focus the keys are the field's, step 3.5).
+    // Cmd/Ctrl + C, X, V, D of an external keyboard (outside focus and in canvas focus; in text focus the keys are the field's, step 3.5).
     document.addEventListener('keydown', (e) => void this.clipboard.key(e));
     void this.clipboard.load().then(() => this.refreshButtons());
     this.buildUi();
@@ -616,10 +622,25 @@ export class App {
         return { x: p.x, y: p.y, w: a.w / app.pageCam.scale, h: a.h / app.pageCam.scale };
       },
       deleteSelected: () => app.select.deleteSelected(),
-      record: (cmd) => app.record(cmd),
+      record: (cmd, scope) => app.record(cmd, scope),
       showPasted: (objs) => {
         app.toolbars.state.pageTool = 'select'; // the pasted block is selected and can be dragged at once
         app.select.select(objs[objs.length - 1] ?? null);
+        app.updateUi();
+      },
+      canvas: () => (app.focus?.kind === 'canvas' ? app.focus : null),
+      itemSelection: () => {
+        const s = app.lasso.selection;
+        return s && s.obj === app.focus ? { obj: s.obj, groups: [{ kind: STROKE_KIND, items: s.strokes }] } : null;
+      },
+      canvasView: () => {
+        const cam = app.canvasCam();
+        return { view: localArea(cam, workArea(app.W, app.H, app.bars)), scale: cam.scale };
+      },
+      deleteItems: () => app.lasso.deleteSelected(),
+      showPastedItems: (canvas, groups) => {
+        app.toolbars.state.focusTool = 'lasso'; // the pasted strokes are selected and can be dragged at once
+        app.lasso.select(canvas, groups.filter((g) => g.kind === STROKE_KIND).flatMap((g) => g.items as Stroke[]));
         app.updateUi();
       },
       toast: (m) => app.toast(m),
