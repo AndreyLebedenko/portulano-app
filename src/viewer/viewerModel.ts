@@ -3,7 +3,9 @@
 //
 // The rule for a new frame (author's decision of 27.11.2026): the viewer is not interrupted.
 //  - looking at the last frame: the new one takes its place on the screen;
-//  - an earlier frame is open: it stays open, and "Новый кадр →" appears until the viewer goes to the last one.
+//  - an earlier frame is open: it stays open, and the "new frame" button appears until the viewer goes to the last one.
+
+import type { ViewerStrings } from './i18n';
 
 export type ViewerStatus =
   /** Waiting for the first answer of the relay, or for the live channel. */
@@ -91,7 +93,7 @@ export class ViewerModel {
     this.changed();
   }
 
-  /** "Новый кадр →". */
+  /** The "new frame" button. */
   showLatest(): void {
     if (this.over || this.last === null) return;
     this.selected = this.last;
@@ -120,19 +122,19 @@ export class ViewerModel {
   }
 }
 
-/** Text for the status strip and the message of the page (null: nothing to say). */
-export function statusMessage(s: ViewerStatus): string | null {
+/** Text for the status strip and the message of the page in the viewer's language (null: nothing to say). */
+export function statusMessage(s: ViewerStatus, t: ViewerStrings): string | null {
   switch (s) {
     case 'connecting':
-      return 'Подключение…';
+      return t.connecting;
     case 'offline':
-      return 'Нет связи — переподключаюсь…';
+      return t.offline;
     case 'ended':
-      return 'Показ завершён. Кадры удалены.';
+      return t.ended;
     case 'not_found':
-      return 'Показ не найден: ссылка неверна или показ уже завершён.';
+      return t.notFound;
     case 'error':
-      return 'Страница не может подключиться: адрес реле не задан.';
+      return t.error;
     default:
       return null;
   }

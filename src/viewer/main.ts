@@ -2,6 +2,7 @@
 
 import './viewer.css';
 import { createRelayClient } from '../app/relayClient';
+import { browserLanguages, dictionaries, pickLanguage } from './i18n';
 import { mountViewer } from './viewer';
 import { ViewerModel } from './viewerModel';
 import { ViewerSession, parseShowId } from './viewerSession';
@@ -9,11 +10,18 @@ import { ViewerSession, parseShowId } from './viewerSession';
 const root = document.getElementById('viewer');
 if (!root) throw new Error('#viewer missing');
 
+// The words, the language and the title of the page follow the language of the viewer's browser.
+const lang = pickLanguage(browserLanguages(navigator));
+const strings = dictionaries[lang];
+document.documentElement.lang = lang;
+document.title = strings.title;
+
 const id = parseShowId(location.hash);
 const model = new ViewerModel();
 const client = createRelayClient();
 
 mountViewer(root, model, {
+  strings,
   frameUrl: (n) => client.frameUrl(id ?? '', n),
   fileName: (n) => `portulano-${(id ?? 'show').slice(0, 6)}-${n}.png`,
 });

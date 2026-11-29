@@ -4,8 +4,12 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import { RelayError, createRelayClient, type LiveHandlers, type LiveOptions, type LiveState, type RelayClient, type SocketLike } from '../src/app/relayClient';
-import { ViewerModel, statusMessage } from '../src/viewer/viewerModel';
+import { browserLanguages, dictionaries, en, pickLanguage, ru } from '../src/viewer/i18n';
+import { ViewerModel, statusMessage as statusText } from '../src/viewer/viewerModel';
 import { FIRST_READ_BACKOFF_MS, ViewerSession, parseShowId } from '../src/viewer/viewerSession';
+
+/** Russian words, as the page shows them to a Russian browser (English: the test of the languages below). */
+const statusMessage = (s: Parameters<typeof statusText>[0]) => statusText(s, ru);
 
 const frame = (n: number) => ({ n, t: 1000 + n });
 const ID = 'AAAAAAAAAAAAAAAAAAAAAA';
@@ -312,5 +316,73 @@ describe('with the real client over a fake network', () => {
     await new ViewerSession(client, ID, m, { hasSocket: true }).start();
     expect(m.status).toBe('not_found');
     expect(FakeSocket.all).toHaveLength(0);
+  });
+});
+
+describe('the language of the page', () => {
+  it('the first language of the browser that we translate wins', () => {
+    expect(pickLanguage(['ru'])).toBe('ru');
+    expect(pickLanguage(['ru-RU', 'en-US'])).toBe('ru');
+    expect(pickLanguage(['de', 'ru'])).toBe('ru'); // German is not translated: the next one counts
+    expect(pickLanguage(['en-GB', 'ru'])).toBe('en'); // English comes first
+    expect(pickLanguage(['fr-CA', 'de'])).toBe('en'); // nothing we know: English
+    expect(pickLanguage(['uk', 'ru-UA'])).toBe('ru');
+  });
+
+  it('case, spaces and underscores do not matter; only the primary subtag does', () => {
+    expect(pickLanguage(['RU-ru'])).toBe('ru');
+    expect(pickLanguage(['Ru'])).toBe('ru');
+    expect(pickLanguage([' ru_RU '])).toBe('ru');
+    expect(pickLanguage(['EN-us', 'ru'])).toBe('en');
+    expect(pickLanguage(['rus'])).toBe('en'); // not "ru": a different tag
+    expect(pickLanguage(['russian'])).toBe('en');
+    expect(pickLanguage([''])).toBe('en');
+  });
+
+  it('no languages at all: English', () => {
+    expect(pickLanguage([])).toBe('en');
+  });
+
+  it('the list of the browser: navigator.languages, else the single navigator.language, else nothing', () => {
+    expect(browserLanguages({ languages: ['de', 'ru'], language: 'de' })).toEqual(['de', 'ru']);
+    expect(browserLanguages({ languages: [], language: 'ru-RU' })).toEqual(['ru-RU']);
+    expect(browserLanguages({ language: 'ru' })).toEqual(['ru']);
+    expect(browserLanguages({})).toEqual([]);
+    expect(pickLanguage(browserLanguages({ languages: [], language: 'ru-RU' }))).toBe('ru');
+  });
+
+  it('the dictionaries are the two languages', () => {
+    expect(dictionaries.ru).toBe(ru);
+    expect(dictionaries.en).toBe(en);
+  });
+
+  it('the dictionaries have the same keys, and every text is filled (a function gives text for any number)', () => {
+    expect(Object.keys(en).sort()).toEqual(Object.keys(ru).sort());
+    for (const dict of [ru, en]) {
+      for (const [key, value] of Object.entries(dict)) {
+        const text = typeof value === 'function' ? (value as (...a: number[]) => string)(3, 7) : value;
+        expect(text, key).toEqual(expect.any(String));
+        expect((text as string).trim(), key).not.toBe('');
+      }
+    }
+    expect(ru.thumbLabel(3)).toBe('Кадр 3');
+    expect(ru.counter(2, 5)).toBe('Кадр 2 из 5');
+    expect(en.thumbLabel(3)).toBe('Frame 3');
+    expect(en.counter(2, 5)).toBe('Frame 2 of 5');
+  });
+
+  it('the model speaks English with the English dictionary', () => {
+    expect(statusText('connecting', en)).toBe('Connecting…');
+    expect(statusText('offline', en)).toBe('No connection — reconnecting…');
+    expect(statusText('ended', en)).toBe('The show has ended. Frames deleted.');
+    expect(statusText('not_found', en)).toMatch(/Show not found/);
+    expect(statusText('error', en)).toMatch(/relay address is not set/);
+    expect(statusText('live', en)).toBeNull();
+    expect(statusText('not_found', ru)).toMatch(/Показ не найден/);
+  });
+
+  it('the model does not depend on the language: the same states, the same messages in either', () => {
+    const states = ['connecting', 'live', 'offline', 'ended', 'not_found', 'error'] as const;
+    for (const s of states) expect(statusText(s, en) === null).toBe(statusText(s, ru) === null);
   });
 });

@@ -1,11 +1,14 @@
 // The page of a viewer (step 9.3): the last frame large, a ribbon of thumbnails below it (new ones on the right),
-// a tap on a thumbnail opens that frame, "Скачать" saves its PNG, "Новый кадр →" appears while an earlier frame
-// is open. All decisions are in viewerModel.ts; this module draws the model.
+// a tap on a thumbnail opens that frame, "Download" saves its PNG, "New frame →" appears while an earlier frame
+// is open (the words are in the viewer's language, i18n.ts). All decisions are in viewerModel.ts; this module draws the model.
 // Needs a browser; checked in Safari, Chrome and Firefox by hand (README).
 
+import type { ViewerStrings } from './i18n';
 import { statusMessage, type ViewerModel } from './viewerModel';
 
 export interface ViewerHost {
+  /** The words of the page in the viewer's language. */
+  strings: ViewerStrings;
   /** Address of the image of a frame (throws when the relay is not configured). */
   frameUrl(n: number): string;
   /** File name of a downloaded frame. */
@@ -22,23 +25,24 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text 
 }
 
 export function mountViewer(root: HTMLElement, model: ViewerModel, host: ViewerHost): void {
+  const t = host.strings;
   root.textContent = '';
   const bar = el('header', 'bar');
   const status = el('span', 'status');
   const counter = el('span', 'counter');
-  const download = el('button', 'download', 'Скачать');
+  const download = el('button', 'download', t.download);
   download.type = 'button';
   bar.append(status, counter, download);
 
   const stage = el('main', 'stage');
   const img = el('img', 'frame');
-  img.alt = 'Кадр показа';
+  img.alt = t.frameAlt;
   img.decoding = 'async';
   // CORS mode like the thumbnails and the download (fetch): an image loaded without it is cached without the
   // CORS headers, and the same address then cannot be read by fetch (the relay answers with them only to a request that has an Origin).
   img.crossOrigin = 'anonymous';
   const message = el('div', 'message');
-  const fresh = el('button', 'fresh', 'Новый кадр →');
+  const fresh = el('button', 'fresh', t.newFrame);
   fresh.type = 'button';
   stage.append(img, message, fresh);
 
@@ -93,7 +97,7 @@ export function mountViewer(root: HTMLElement, model: ViewerModel, host: ViewerH
     const b = el('button', 'thumb');
     b.type = 'button';
     b.setAttribute('role', 'option');
-    b.setAttribute('aria-label', `Кадр ${n}`);
+    b.setAttribute('aria-label', t.thumbLabel(n));
     b.append(el('span', 'num', String(n)));
     b.addEventListener('click', () => model.select(n));
     strip.append(b);
@@ -154,11 +158,11 @@ export function mountViewer(root: HTMLElement, model: ViewerModel, host: ViewerH
   fresh.addEventListener('click', () => model.showLatest());
 
   function render(): void {
-    const text = statusMessage(model.status);
+    const text = statusMessage(model.status, t);
     const over = model.over;
-    status.textContent = model.status === 'live' ? '● в эфире' : over ? '' : (text ?? '');
+    status.textContent = model.status === 'live' ? t.live : over ? '' : (text ?? '');
     status.classList.toggle('warn', model.status === 'offline');
-    counter.textContent = model.selected !== null ? `Кадр ${model.frames.findIndex((f) => f.n === model.selected) + 1} из ${model.frames.length}` : '';
+    counter.textContent = model.selected !== null ? t.counter(model.frames.findIndex((f) => f.n === model.selected) + 1, model.frames.length) : '';
     download.disabled = model.selected === null;
     download.classList.toggle('hidden', model.selected === null);
 
@@ -178,7 +182,7 @@ export function mountViewer(root: HTMLElement, model: ViewerModel, host: ViewerH
       void loadThumbs();
       showFrame(model.selected);
       message.classList.remove('big');
-      message.textContent = model.selected === null ? (model.status === 'offline' ? 'Нет связи — переподключаюсь…' : model.status === 'connecting' ? 'Подключение…' : 'Ждём первый кадр…') : '';
+      message.textContent = model.selected === null ? (model.status === 'offline' ? t.offline : model.status === 'connecting' ? t.connecting : t.waitingFirst) : '';
       message.classList.toggle('hidden', model.selected !== null);
       for (const [n, b] of thumbs) {
         const on = n === model.selected;
