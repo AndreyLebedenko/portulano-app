@@ -60,6 +60,36 @@ export function translateStroke(s: Stroke, dx: number, dy: number): Stroke {
   return { ...s, points: s.points.map((p) => ({ ...p, x: p.x + dx, y: p.y + dy })) };
 }
 
+/**
+ * Largest power of two not exceeding `step · k` (the .ink format documents quantStep as a power of two,
+ * and the codec writes it as float64). Shrinking by `k` keeps the step at most `k` times the old one, so the
+ * error relative to the drawing does not grow; enlarging gives a proportionally coarser step. A factor within 1e-9
+ * (relative) below a power of two counts as that power: a drag that gives exactly ×4 on the screen is ×3.9999999 in float.
+ */
+export function scaleQuantStep(step: number, k: number): number {
+  const limit = step * k * (1 + 1e-9);
+  if (!(limit > 0) || !Number.isFinite(limit)) return step;
+  let e = Math.floor(Math.log2(limit));
+  while (2 ** e > limit) e--;
+  while (2 ** (e + 1) <= limit) e++;
+  return 2 ** e;
+}
+
+/**
+ * Copy of the stroke scaled by (sx, sy) about the point (ax, ay), local units: `x' = ax + (x − ax)·sx`,
+ * `y' = ay + (y − ay)·sy` for every point (float64); pressure, tilt, time, tool and colour are kept.
+ * The width is multiplied by √(sx·sy) (float32-exact, as stored) and quantStep by min(sx, sy)
+ * (rounded down to a power of two, see `scaleQuantStep`).
+ */
+export function scaleStroke(s: Stroke, ax: number, ay: number, sx: number, sy: number): Stroke {
+  return {
+    ...s,
+    width: Math.fround(s.width * Math.sqrt(sx * sy)),
+    quantStep: scaleQuantStep(s.quantStep, Math.min(sx, sy)),
+    points: s.points.map((p) => ({ ...p, x: ax + (p.x - ax) * sx, y: ay + (p.y - ay) * sy })),
+  };
+}
+
 export interface BBox {
   minX: number;
   minY: number;

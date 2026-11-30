@@ -21,7 +21,8 @@ import { rectToScreen } from './render';
 /** The pen must travel this far (screen px) before a drag starts: a tap never moves a block. */
 export const MOVE_SLOP_PX = 4;
 const SELECT_COLOR = '#2f7df6';
-const HANDLE_SIZE_PX = 12;
+/** Side of the square handle drawn on a frame, screen px (the lasso frame uses the same). */
+export const HANDLE_SIZE_PX = 12;
 
 /** Commands of the selection panel that the clipboard carries out (clipboardController.ts). */
 export interface SelectActions {

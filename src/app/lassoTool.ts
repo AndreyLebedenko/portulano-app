@@ -2,24 +2,36 @@
 // while drawing); strokes with more than half of their points inside are selected,
 // highlighted, framed by a dashed rectangle with the buttons "Копировать", "Вырезать",
 // "Дублировать" (the clipboard, step 10.2) and "Удалить". A pen-down inside the
-// rectangle moves the selection (one history step per drag), outside it starts a new
-// lasso. Leaving focus or changing the tool clears the selection. A tiny or a huge
-// selection keeps a frame that can be seen and grabbed (view/lassoFrame.ts).
+// rectangle moves the selection (one history step per drag), on one of its four corner
+// handles resizes it (step 1.3: free scaling about the opposite corner, one history step
+// per drag), outside it starts a new lasso. Leaving focus or changing the tool clears the
+// selection. A tiny or a huge selection keeps a frame that can be seen and grabbed
+// (view/lassoFrame.ts).
 
-import { deleteSelected, lassoSelect, moveSelected, strokesBBox, type Pt } from '../ink/lasso';
+import {
+  deleteSelected,
+  lassoSelect,
+  moveSelected,
+  oppositeCorner,
+  pointsBBox,
+  resizeScales,
+  scaleSelected,
+  strokesBBox,
+  type Corner,
+  type ResizeShape,
+  type Pt,
+} from '../ink/lasso';
 import type { Stroke } from '../ink/stroke';
 import type { InputPoint } from '../input/types';
 import type { CanvasObject } from '../model/canvasObject';
 import { strokesEdit } from '../model/edits';
-import { rectContains, toScreen, toWorld, type Camera, type Rect } from '../view/camera';
+import { toScreen, toWorld, type Camera, type Rect } from '../view/camera';
 import type { Insets } from '../view/layout';
-import { lassoFrame } from '../view/lassoFrame';
+import { LASSO_PAD_PX, MIN_FRAME_PX, frameTarget, lassoFrame, lassoHandles } from '../view/lassoFrame';
 import type { PenGesture, PenHost } from './penTools';
-import { placeNear } from './selectTool';
+import { HANDLE_SIZE_PX, placeNear } from './selectTool';
 
 const SELECT_COLOR = '#2f7df6';
-/** Extra room around the selection rectangle that still counts as "inside", screen px. */
-const RECT_PAD_PX = 8;
 /** Pen travel before a selection drag starts, screen px. */
 const MOVE_SLOP_PX = 4;
 
@@ -141,6 +153,58 @@ class LassoMove implements PenGesture {
   drawActive(): void {}
 }
 
+/** Resizing the selection with a corner handle: the strokes at pen-down scaled about the opposite corner, live; one history step at pen up. */
+class LassoResize implements PenGesture {
+  private readonly base: readonly Stroke[];
+  private readonly picked: Set<Stroke>;
+  private readonly anchor: Pt;
+  private readonly shape: ResizeShape;
+  private started = false;
+
+  constructor(
+    private readonly tool: LassoTool,
+    private readonly host: PenHost,
+    private readonly sel: Selection,
+    handle: Corner,
+    cam: Camera,
+    private readonly startScreen: Pt,
+  ) {
+    this.base = sel.obj.strokes;
+    this.picked = new Set(sel.strokes);
+    const box = strokesBBox(this.picked)!;
+    this.anchor = oppositeCorner(handle, box);
+    this.shape = { handle, box, points: pointsBBox(this.picked)!, scale: cam.scale, minBasePx: MIN_FRAME_PX };
+  }
+
+  move(points: InputPoint[]): void {
+    const p = points[points.length - 1];
+    if (!p) return;
+    if (!this.started && Math.hypot(p.x - this.startScreen.x, p.y - this.startScreen.y) < MOVE_SLOP_PX) return;
+    this.started = true;
+    const { sx, sy } = resizeScales(this.shape, p.x - this.startScreen.x, p.y - this.startScreen.y);
+    // Always from the strokes at pen-down: no float drift over many move events.
+    const r = scaleSelected(this.base, this.picked, this.anchor.x, this.anchor.y, sx, sy);
+    if (!r.scaled.every((s) => Number.isFinite(s.width) && s.width > 0 && s.quantStep > 0 && Number.isFinite(s.quantStep))) return;
+    const obj = this.sel.obj;
+    obj.setStrokes(r.strokes);
+    this.sel.strokes = new Set(r.scaled);
+    this.host.changed(obj.id);
+    this.tool.changed();
+  }
+
+  up(): void {
+    if (!this.started) return;
+    const obj = this.sel.obj;
+    this.host.record(strokesEdit(obj.id, obj, this.base, obj.strokes), obj);
+  }
+
+  cancel(): void {
+    this.up();
+  }
+
+  drawActive(): void {}
+}
+
 export class LassoTool {
   private sel: Selection | null = null;
 
@@ -209,8 +273,10 @@ export class LassoTool {
   /** Pen-down in the focused block `obj` with the lasso tool. */
   down(p: InputPoint, obj: CanvasObject, cam: Camera): PenGesture {
     const r = this.sel?.obj === obj ? this.screenRect(cam) : null;
-    if (this.sel && r && rectContains({ x: r.x - RECT_PAD_PX, y: r.y - RECT_PAD_PX, w: r.w + 2 * RECT_PAD_PX, h: r.h + 2 * RECT_PAD_PX }, p)) {
-      return new LassoMove(this, this.host, this.sel, cam, p);
+    if (this.sel && r) {
+      const t = frameTarget(p, r);
+      if (t.kind === 'handle') return new LassoResize(this, this.host, this.sel, t.handle, cam, p);
+      if (t.kind === 'inside') return new LassoMove(this, this.host, this.sel, cam, p);
     }
     this.clear();
     return new LassoDraw(this, obj, cam, p);
@@ -252,7 +318,18 @@ export class LassoTool {
     ctx.setLineDash([6, 5]);
     ctx.strokeStyle = SELECT_COLOR;
     ctx.lineWidth = 1.5;
-    ctx.strokeRect(r.x - RECT_PAD_PX / 2, r.y - RECT_PAD_PX / 2, r.w + RECT_PAD_PX, r.h + RECT_PAD_PX);
+    ctx.strokeRect(r.x - LASSO_PAD_PX / 2, r.y - LASSO_PAD_PX / 2, r.w + LASSO_PAD_PX, r.h + LASSO_PAD_PX);
+    ctx.restore();
+    // Corner handles: the same square as on a block (selectTool.ts).
+    ctx.save();
+    ctx.strokeStyle = SELECT_COLOR;
+    ctx.lineWidth = 2;
+    const hs = HANDLE_SIZE_PX;
+    for (const h of lassoHandles(r)) {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(h.x - hs / 2, h.y - hs / 2, hs, hs);
+      ctx.strokeRect(h.x - hs / 2, h.y - hs / 2, hs, hs);
+    }
     ctx.restore();
   }
 
