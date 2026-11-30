@@ -1,10 +1,11 @@
 // Tool panels. In canvas focus: the full pen panel (pen, eraser, lasso, 3 widths,
 // 4 colours). In text focus: the text panel (the pen writes in the input zone; the
-// pen tap moves the cursor / selects a word; "Удалить слово" while a word is selected;
-// "Клавиатура" raises the on-screen keyboard, step 3.5). Outside focus: the page toolbar (Р-6.10, Р-5.5): select,
+// pen tap moves the cursor / selects a word; "Копировать", "Вырезать", "Дублировать" and "Удалить слово" while a
+// word is selected (step 10.3); "Клавиатура" raises the on-screen keyboard, step 3.5). Outside focus: the page toolbar (Р-6.10, Р-5.5): select,
 // quick pen, eraser, new canvas, new text, plus width and colour for annotations.
 // The page panel also has "Вставить" (only while the clipboard holds a block, step 10.1); the pen panel has
-// "Вставить" too (only while the clipboard holds items of a canvas, step 10.2): one command, which one it is depends on the focus.
+// "Вставить" too (only while the clipboard holds items of a canvas, step 10.2), and so has the text panel (only
+// while it holds a word, step 10.3): one command, which one it is depends on the focus.
 // All end with "Отменить" / "Повторить" (disabled when there is nothing to undo/redo).
 
 import { crumbLabel, type Crumb, type Breadcrumbs } from '../view/breadcrumbs';
@@ -66,9 +67,13 @@ export interface UndoActions {
   redo: () => void;
   /** Text panel: delete the selected word. */
   deleteWord: () => void;
+  /** Text panel: copy, cut, duplicate the selected word (step 10.3; the clipboard controller carries them out). */
+  copy: () => void;
+  cut: () => void;
+  duplicate: () => void;
   /** Text panel: show / hide the on-screen keyboard. */
   keyboard: () => void;
-  /** "Вставить" of the page panel (a block, step 10.1) and of the pen panel (canvas items, step 10.2). */
+  /** "Вставить" of the page panel (a block, step 10.1), of the pen panel (canvas items, step 10.2) and of the text panel (a word, step 10.3). */
   paste: () => void;
 }
 
@@ -92,9 +97,12 @@ export class Toolbars {
   private readonly pageBtns: Btn[];
   private readonly history: { undo: HTMLButtonElement; redo: HTMLButtonElement }[];
   private readonly deleteWord: HTMLButtonElement;
+  /** "Копировать", "Вырезать", "Дублировать" of the text panel: on while a word is selected. */
+  private readonly wordButtons: HTMLButtonElement[];
   private readonly keyboard: HTMLButtonElement;
   private readonly paste: HTMLButtonElement;
   private readonly pasteItems: HTMLButtonElement;
+  private readonly pasteWord: HTMLButtonElement;
   private readonly label: HTMLSpanElement;
 
   constructor(
@@ -141,6 +149,19 @@ export class Toolbars {
     textbar.appendChild(this.keyboard);
     // A mouse press on the panel must not take the focus from the keyboard field (touch never does).
     textbar.addEventListener('mousedown', (e) => e.preventDefault());
+    this.wordButtons = (
+      [
+        ['Копировать', undo.copy],
+        ['Вырезать', undo.cut],
+        ['Дублировать', undo.duplicate],
+      ] as const
+    ).map(([label, onClick]) => {
+      const b = document.createElement('button');
+      b.textContent = label;
+      b.addEventListener('click', onClick);
+      textbar.appendChild(b);
+      return b;
+    });
     this.deleteWord = document.createElement('button');
     this.deleteWord.textContent = 'Удалить слово';
     this.deleteWord.addEventListener('click', undo.deleteWord);
@@ -155,6 +176,7 @@ export class Toolbars {
     };
     this.paste = pasteButton(pagebar);
     this.pasteItems = pasteButton(penbar);
+    this.pasteWord = pasteButton(textbar);
     this.history = [undoButtons(penbar, undo), undoButtons(pagebar, undo), undoButtons(textbar, undo)];
   }
 
@@ -168,7 +190,9 @@ export class Toolbars {
   update(mode: BarMode, ready: boolean, canUndo: boolean, canRedo: boolean, wordSelected = false, keyboardOpen = false, canPaste = false): void {
     this.paste.classList.toggle('hidden', !canPaste || mode !== 'page');
     this.pasteItems.classList.toggle('hidden', !canPaste || mode !== 'canvas');
+    this.pasteWord.classList.toggle('hidden', !canPaste || mode !== 'text');
     this.deleteWord.disabled = !wordSelected;
+    for (const b of this.wordButtons) b.disabled = !wordSelected;
     this.keyboard.classList.toggle('on', keyboardOpen);
     this.label.textContent = keyboardOpen ? 'Набор с клавиатуры' : 'Пишите в зоне ввода';
     this.penbar.classList.toggle('hidden', mode !== 'canvas');

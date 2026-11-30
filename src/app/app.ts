@@ -201,13 +201,16 @@ export class App {
       undo: () => this.undoRedo(false),
       redo: () => this.undoRedo(true),
       deleteWord: () => this.text.deleteSelected(),
+      copy: () => this.clipboard.copy(),
+      cut: () => this.clipboard.cut(),
+      duplicate: () => this.clipboard.duplicate(),
       keyboard: () => this.keyboard.toggle(),
       paste: () => this.clipboard.paste(),
     });
 
     this.resize();
     window.addEventListener('resize', () => this.resize());
-    // Cmd/Ctrl + C, X, V, D of an external keyboard (outside focus and in canvas focus; in text focus the keys are the field's, step 3.5).
+    // Cmd/Ctrl + C, X, V, D of an external keyboard (outside focus, in canvas focus and in text focus, where they come from the keyboard field of the block, step 10.3).
     document.addEventListener('keydown', (e) => void this.clipboard.key(e));
     void this.clipboard.load().then(() => this.refreshButtons());
     this.buildUi();
@@ -643,6 +646,14 @@ export class App {
         app.lasso.select(canvas, groups.filter((g) => g.kind === STROKE_KIND).flatMap((g) => g.items as Stroke[]));
         app.updateUi();
       },
+      text: () => {
+        const o = app.text.block;
+        return app.focus?.kind === 'text' && o ? { obj: o, selected: app.text.selectedIndex, selectedByBuffer: app.text.selectedByBuffer, cursor: app.text.cursorIndex } : null;
+      },
+      settleText: () => app.text.flush(),
+      deleteWord: () => app.text.deleteSelected(),
+      showPastedWords: (_obj, at, count) => app.text.pasted(at, count),
+      isTypingField: (t) => app.keyboard.owns(t),
       toast: (m) => app.toast(m),
       refresh: () => app.refreshButtons(),
       ceilingText: CEILING,

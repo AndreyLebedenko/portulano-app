@@ -211,6 +211,11 @@ function rig(o: RigOptions = {}) {
     toast: (m) => void toasts.push(m),
     refresh: () => void refreshed++,
     ceilingText: 'C',
+    text: () => null,
+    settleText: () => {},
+    deleteWord: () => {},
+    showPastedWords: () => {},
+    isTypingField: () => false,
     canvas: () => (state.focus === 'canvas' ? state.canvas : null),
     itemSelection: () => {
       const sel = lasso.selection;
@@ -700,7 +705,7 @@ describe('the "Вставить" button', () => {
   it('the panels: the pen panel has its own "Вставить", shown in canvas focus only, the page panel\'s in page mode only', () => {
     vi.stubGlobal('document', { createElement: () => fakeNode() });
     const [pen, page, text] = [fakeNode(), fakeNode(), fakeNode()];
-    const bars = new Toolbars(initialTools(), pen as never, page as never, text as never, () => {}, { undo() {}, redo() {}, deleteWord() {}, keyboard() {}, paste() {} });
+    const bars = new Toolbars(initialTools(), pen as never, page as never, text as never, () => {}, { undo() {}, redo() {}, deleteWord() {}, copy() {}, cut() {}, duplicate() {}, keyboard() {}, paste() {} });
     const pasteOf = (bar: ReturnType<typeof fakeNode>) => (bar.children as ReturnType<typeof fakeNode>[]).find((c) => c.textContent === 'Вставить')!;
     expect(pasteOf(pen)).toBeDefined();
     expect(pasteOf(page)).toBeDefined();
@@ -762,8 +767,8 @@ describe('keys Cmd/Ctrl + C, X, V, D in canvas focus', () => {
     r.state.focus = 'text';
     for (const k of ['v', 'c', 'x', 'd']) {
       const e = key(k);
-      expect(r.ctl.key(e)).toBe(false);
-      expect(e.prevented).toBe(0);
+      expect(r.ctl.key(e)).toBe(false); // nothing is done for strokes (the keys of a text block are the words', 10.3: stopped for the browser, nothing else)
+      expect(e.prevented).toBe(1);
     }
     r.state.focus = 'canvas';
     expect(r.ctl.key(key('v', { metaKey: true, target: { tagName: 'INPUT' } as unknown as EventTarget }))).toBe(false);

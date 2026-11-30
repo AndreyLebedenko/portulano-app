@@ -1,10 +1,11 @@
-// Copy, cut, duplicate and paste of blocks (step 10.1, Р-10.1, М-31) and of the items of a canvas (step 10.2:
-// the strokes selected with the lasso): the commands of the selection panels, the "Вставить" button of the
-// page panel (blocks) and of the pen panel in canvas focus (items), and the keys of an external keyboard.
+// Copy, cut, duplicate and paste of blocks (step 10.1, Р-10.1, М-31), of the items of a canvas (step 10.2: the
+// strokes selected with the lasso) and of the words of a text block (step 10.3): the commands of the selection
+// panels, the "Вставить" button of the page panel (blocks), of the pen panel in canvas focus (items) and of the
+// text panel in text focus (words), and the keys of an external keyboard.
 // The logic is here and not in app.ts; everything the app knows (the page, the selection, the camera, the
 // history, the toasts) comes through ClipboardHost, so the controller is tested without a DOM.
 // There is one clipboard (the last record): copying items replaces a block in it and the other way round.
-// Outside focus the commands are those of blocks, in canvas focus those of items, in text focus none.
+// Outside focus the commands are those of blocks, in canvas focus those of items, in text focus those of words.
 //
 //  - Копировать: the selected block goes into the application clipboard (kept in IndexedDB) and, as a
 //    PNG, into the system clipboard (systemClipboard.ts).
@@ -20,8 +21,19 @@
 //    in sight (else the centre); a repeated paste goes along the same diagonal (model/clipboard.ts,
 //    itemsPosition). The pasted items stay
 //    the size they had (local units are not scaled; the step of quantization is theirs). They are selected.
-//  - Keys: Cmd/Ctrl + C, X, V, D outside focus and in canvas focus. In text focus the keys type: they do
-//    nothing here and the browser is not stopped.
+//  - Words (text focus, the selected word, handwritten or typed): the same four commands. Every command first
+//    ends what is still being written (a typed word in the keyboard field, a pass in the zone) by the rules of
+//    typing (3.5): it is put at the cursor or in place of the selected word (one history step of its own); the
+//    selection is gone then (copy, cut and duplicate have nothing to work on) and the cursor stands after that
+//    word, where "Вставить" puts the entry. "Вставить" puts the word at the CURSOR or, with a word selected by the
+//    author's tap, in its place; the pasted word is selected, but by the clipboard (TextFocus.selectedByBuffer): the next "Вставить" puts a
+//    copy right after it, so repeated pastes make a row of copies. "Дублировать" puts the copy right after the
+//    original, or after the word the clipboard selected (it never replaces the selected word). "Вырезать": copy + the deletion of "Удалить слово" (the cursor stands where the
+//    word was). Each is ONE step of the history of the block. A page that would grow past the ceiling: a toast,
+//    nothing changes.
+//  - Keys: Cmd/Ctrl + C, X, V, D outside focus, in canvas focus and in text focus. In text focus the four
+//    combinations are always stopped for the browser, also when there is nothing to do (its own paste would type
+//    the text of the system clipboard into the keyboard field, which the app never reads); other keys type as before.
 
 import { canvasHasGroups, type ItemGroup } from '../model/canvasItems';
 import type { CanvasObject } from '../model/canvasObject';
@@ -29,20 +41,24 @@ import {
   ITEMS_OFFSET_PX,
   blocksEntry,
   canvasItemsEntry,
+  decodeFlowItems,
   decodeItems,
   entryBounds,
+  flowItemsEntry,
   itemsPosition,
   pastePosition,
   placeItems,
   rectsIntersect,
   type ClipboardEntry,
 } from '../model/clipboard';
-import { pasteBlocks, pasteCanvasItems } from '../model/edits';
+import { pasteBlocks, pasteCanvasItems, pasteFlowItems } from '../model/edits';
 import type { Command } from '../model/history';
 import type { Block, Page } from '../model/page';
+import type { FlowItem } from '../model/textFlow';
+import type { TextObject } from '../model/textObject';
 import type { Rect, Vec } from '../view/camera';
 import type { ClipboardStore } from './clipboardStore';
-import { blockPng, copyToSystem, itemsPng, type SystemClipboardEnv } from './systemClipboard';
+import { blockPng, copyToSystem, itemsPng, wordsPlainText, wordsPng, type SystemClipboardEnv } from './systemClipboard';
 
 export interface ClipboardHost {
   /** The page being shown; null before it is loaded. */
@@ -69,6 +85,16 @@ export interface ClipboardHost {
   deleteItems(): void;
   /** Pasted items are in the canvas: the lasso tool is on, they are selected, the screen is redrawn. */
   showPastedItems(canvas: CanvasObject, groups: readonly ItemGroup[]): void;
+  /** Text focus: the block in focus, the selected word (index of the flow) and the gap of the cursor; null outside text focus. */
+  text(): { obj: TextObject; selected: number | null; selectedByBuffer: boolean; cursor: number } | null;
+  /** Text focus: ends the pass in the zone and the word being typed (they are put into the flow, one step each), see the file header. */
+  settleText(): void;
+  /** Deletes the selected word as ONE history step (what "Удалить слово" does). */
+  deleteWord(): void;
+  /** `count` words were put into the flow from gap `at`: the last one is selected, the cursor is after them, the line is in view. */
+  showPastedWords(obj: TextObject, at: number, count: number): void;
+  /** Is `target` the hidden field of the keyboard of the text block (the one field whose keys are the app's own)? */
+  isTypingField(target: EventTarget | null | undefined): boolean;
   toast(message: string): void;
   /** The state of the buttons changed (the clipboard got or lost content). */
   refresh(): void;
@@ -82,6 +108,8 @@ export interface ClipboardEnv {
   picture?: typeof blockPng;
   /** The picture of selected items (itemsPng); a fake in tests. */
   itemsPicture?: typeof itemsPng;
+  /** The picture of words (wordsPng); a fake in tests. */
+  wordsPicture?: typeof wordsPng;
   now(): number;
 }
 
@@ -109,14 +137,23 @@ export function commandOfKey(e: Pick<KeyLike, 'key' | 'metaKey' | 'ctrlKey' | 'a
   return KEYS[e.key.toLowerCase()] ?? null;
 }
 
-/** Is the "Вставить" button shown: a block in the clipboard and the page outside focus, or canvas items and a canvas in focus. */
+/** Is the "Вставить" button shown: a block in the clipboard and the page outside focus, canvas items and a canvas in focus, or words and a text block in focus. */
 export function pasteAvailable(entry: ClipboardEntry | null, focus: 'page' | 'canvas' | 'text'): boolean {
-  return (entry?.kind === 'blocks' && focus === 'page') || (entry?.kind === 'canvas-items' && focus === 'canvas');
+  return (entry?.kind === 'blocks' && focus === 'page') || (entry?.kind === 'canvas-items' && focus === 'canvas') || (entry?.kind === 'flow-items' && focus === 'text');
 }
 
 /** What the entry holds, for the diagnostics line. */
 function describe(e: ClipboardEntry): string {
-  return e.kind === 'blocks' ? `блоков ${e.objects.length}` : `элементов canvas ${e.groups.reduce((n, g) => n + g.count, 0)}`;
+  if (e.kind === 'blocks') return `блоков ${e.objects.length}`;
+  if (e.kind === 'canvas-items') return `элементов canvas ${e.groups.reduce((n, g) => n + g.count, 0)}`;
+  return `слов ${decodeFlowItems(e)?.length ?? 0}`;
+}
+
+/** The refusal at the ceiling of the page, worded as the pen and the keyboard do it: a typed word is named, a handwritten one is not (it has no text). */
+function refusedText(items: readonly FlowItem[]): string {
+  const first = items[0];
+  if (items.length > 1) return 'Фраза не вставлена';
+  return first?.type === 'text' ? `Слово «${first.text}» не вставлено` : 'Слово не вставлено';
 }
 
 function isField(target: KeyLike['target']): boolean {
@@ -158,47 +195,76 @@ export class ClipboardController {
   }
 
   /**
-   * What is selected (a block outside focus, the lasso strokes in canvas focus) goes into both clipboards. False
-   * when nothing is selected. Call from the tap itself (the system write needs the gesture).
+   * What is selected (a block outside focus, the lasso strokes in canvas focus, the word in text focus) goes into
+   * both clipboards. False when nothing is selected. Call from the tap itself (the system write needs the gesture).
    */
   copy(): boolean {
-    return this.host.focusKind() === 'canvas' ? this.copyItems() : this.copyBlock();
+    const focus = this.host.focusKind();
+    return focus === 'canvas' ? this.copyItems() : focus === 'text' ? this.copyWord() : this.copyBlock();
   }
 
   /** Copy, then delete what was copied: one history step. */
   cut(): void {
     if (!this.copy()) return;
-    if (this.host.focusKind() === 'canvas') this.host.deleteItems();
+    const focus = this.host.focusKind();
+    if (focus === 'canvas') this.host.deleteItems();
+    else if (focus === 'text') this.host.deleteWord();
     else this.host.deleteSelected();
   }
 
-  /** Copy, then paste (next to the original when it is in sight, else at the centre): one history step. */
+  /** Copy, then paste (next to the original when it is in sight, else at the centre; a word right after the original): one history step. */
   duplicate(): void {
     if (!this.copy()) return;
-    if (this.host.focusKind() === 'canvas') this.pasteItemsEntry(true);
+    const focus = this.host.focusKind();
+    if (focus === 'canvas') this.pasteItemsEntry(true);
+    else if (focus === 'text') this.pasteWordsEntry(true);
     else this.pasteEntry(true);
   }
 
-  /** Pastes the clipboard: blocks outside focus, canvas items in canvas focus (nothing otherwise). */
+  /** Pastes the clipboard: blocks outside focus, canvas items in canvas focus, words in text focus (nothing otherwise). */
   paste(): void {
     if (!this.canPaste) return;
-    if (this.host.focusKind() === 'canvas') this.pasteItemsEntry(false);
-    else this.pasteEntry(false);
+    const focus = this.host.focusKind();
+    if (focus === 'canvas') this.pasteItemsEntry(false);
+    else if (focus === 'text') {
+      this.host.settleText(); // what is still being written lands first: the entry goes after it (or in place of the word it replaces)
+      this.pasteWordsEntry(false);
+    } else this.pasteEntry(false);
   }
 
   /**
    * A key press. True when it was a command of the clipboard and was carried out (the browser's own action is
-   * then stopped); false when it is not, or it does not apply (in text focus, in a field, nothing to copy).
+   * then stopped); false when it is not, or it does not apply (in a field of a dialog, a held key, nothing to
+   * copy). In text focus the four combinations are stopped for the browser even when there is nothing to do and
+   * when the key is held (a repeat carries out nothing).
    */
   key(e: KeyLike): boolean {
-    if (e.repeat || e.isComposing || isField(e.target)) return false;
+    if (e.isComposing) return false;
     const focus = this.host.focusKind();
-    if (focus === 'text') return false;
+    if (focus === 'text') return this.textKey(e);
+    if (e.repeat) return false;
+    if (isField(e.target)) return false;
     const c = commandOfKey(e);
     if (!c) return false;
     const has = c === 'paste' ? this.canPaste : focus === 'canvas' ? this.host.itemSelection() !== null : this.host.selected() !== null;
     if (!has) return false;
     e.preventDefault();
+    this[c]();
+    return true;
+  }
+
+  /**
+   * A key in text focus. The keys of the block go to its hidden keyboard field, so that field is not "a field of a
+   * dialog"; any other field keeps its own keys. The browser's own copy, cut and paste in the keyboard field would
+   * change the word being typed or type the text of the system clipboard into it, so the combinations never reach it.
+   */
+  private textKey(e: KeyLike): boolean {
+    if (isField(e.target) && !this.host.isTypingField(e.target)) return false;
+    const c = commandOfKey(e);
+    if (!c) return false;
+    e.preventDefault();
+    if (e.repeat) return false; // a held key does no command again, but never reaches the browser's own paste either
+    if (!(c === 'paste' ? this.canPaste : this.host.text()?.selected != null)) return false;
     this[c]();
     return true;
   }
@@ -225,6 +291,26 @@ export class ClipboardController {
     const picture = this.env.itemsPicture ?? itemsPng;
     const scale = this.host.canvasView().scale;
     this.toSystem(() => picture(sel.groups, scale));
+    return true;
+  }
+
+  /**
+   * The selected word of the block in text focus goes into both clipboards (as a picture; a typed word as text too).
+   * What is still being written ends first (see the file header), so a word that replaced the selected one leaves
+   * nothing selected: there is nothing to copy then.
+   */
+  private copyWord(): boolean {
+    this.host.settleText();
+    const page = this.host.page();
+    const t = this.host.text();
+    const item = t && t.selected !== null ? t.obj.items[t.selected] : undefined;
+    if (!page || !t || !item) return false;
+    const e = flowItemsEntry([item], page.pageId, t.obj.id, this.env.now());
+    if (!e) return false;
+    this.remember(e);
+    const picture = this.env.wordsPicture ?? wordsPng;
+    const words = [item];
+    this.toSystem(() => picture(words, (it) => t.obj.widthOf(it)), wordsPlainText(words));
     return true;
   }
 
@@ -283,17 +369,46 @@ export class ClipboardController {
     this.host.showPastedItems(canvas, res.groups);
   }
 
+  /**
+   * Puts the words of the entry into the block in text focus: at the cursor, in place of the selected word, or
+   * (`duplicate`: the copy was just made from the selected word) right after it; a word selected by the clipboard
+   * (the previous paste) is not replaced either, the copy goes right after it. The pasted word is selected.
+   * A page that would grow past the ceiling: a toast; the flow, the cursor and the selection stay as they were.
+   */
+  private pasteWordsEntry(duplicate: boolean): void {
+    const e = this._entry;
+    const page = this.host.page();
+    const t = this.host.text();
+    if (e?.kind !== 'flow-items' || !page || !t) return;
+    const items = decodeFlowItems(e);
+    if (!items) return;
+    if (t.obj.broken) return this.host.toast('Блок не прочитался и открыт только для просмотра');
+    let at = t.cursor;
+    let replace = false;
+    if (t.selected !== null) {
+      if (duplicate || t.selectedByBuffer) at = t.selected + 1; // after the word; a word the clipboard selected is never replaced by the next paste
+      else {
+        at = t.selected;
+        replace = true;
+      }
+    }
+    const cmd = pasteFlowItems(page, t.obj, items, at, replace);
+    if (!cmd) return this.host.toast(`${refusedText(items)}: страница не больше ${this.host.ceilingText}`);
+    this.host.record(cmd, t.obj);
+    this.host.showPastedWords(t.obj, at, items.length);
+  }
+
   /** The record goes to the device in the background; a failure only shows in the diagnostics (the clipboard works in memory). */
   private persist(e: ClipboardEntry): void {
     this.store.save(e).catch((err: unknown) => (this.line = `Буфер: не сохранился на устройстве (${String(err)})`));
   }
 
   /** The PNG of what was copied into the system clipboard; started here, inside the gesture. */
-  private toSystem(picture: () => Promise<{ blob: Blob; width: number; height: number }>): void {
-    void copyToSystem(picture, this.env.system).then((r) => {
+  private toSystem(picture: () => Promise<{ blob: Blob; width: number; height: number }>, text: string | null = null): void {
+    void copyToSystem(picture, this.env.system, text).then((r) => {
       const what = this._entry ? describe(this._entry) : 'пуст';
       this.line = r.ok
-        ? `Буфер: ${what}; в системный буфер: PNG ${r.width}×${r.height}, ${(r.bytes / 1024).toFixed(1)} КБ`
+        ? `Буфер: ${what}; в системный буфер: PNG ${r.width}×${r.height}, ${(r.bytes / 1024).toFixed(1)} КБ${text === null ? '' : ' и текст'}`
         : `Буфер: ${what}; в системный буфер не записан (${r.reason})`;
     });
   }

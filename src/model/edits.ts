@@ -252,6 +252,16 @@ export function insertWord(page: Page, obj: TextObject, index: number, glyph: In
   return insertWords(page, obj, index, [glyph]);
 }
 
+/**
+ * Puts the words of a clipboard entry (already read from it, decodeFlowItems) into the flow of `obj` as ONE step:
+ * into gap `at` (0…N), or, with `replace`, in place of word `at`. The very edits of the pen and the keyboard are
+ * used (insertWords, replaceWithWords), so the ceiling of the page, wrapping and undo are theirs; the cursor of an
+ * undo or redo goes where those put it. Null when refused (see flowEdit), there are no words, or `at` is out of range.
+ */
+export function pasteFlowItems(page: Page, obj: TextObject, items: readonly FlowItem[], at: number, replace: boolean): FlowEdit | null {
+  return replace ? replaceWithWords(page, obj, at, items) : insertWords(page, obj, at, items);
+}
+
 /** Appends a word to the end of the flow. */
 export function appendWord(page: Page, obj: TextObject, glyph: InkGlyph): FlowEdit | null {
   return insertWord(page, obj, obj.items.length, glyph);

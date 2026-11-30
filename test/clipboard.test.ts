@@ -315,8 +315,13 @@ describe('the place of a pasted block', () => {
 
 // ---------- the commands ----------
 
-/** The members of the host for canvas focus (10.2) in the tests of blocks: no canvas in focus. */
+/** The members of the host for canvas focus (10.2) and text focus (10.3) in the tests of blocks: no canvas, no text block in focus. */
 const noCanvas = {
+  text: () => null,
+  settleText: () => {},
+  deleteWord: () => {},
+  showPastedWords: () => {},
+  isTypingField: () => false,
   canvas: () => null,
   itemSelection: () => null,
   canvasView: () => ({ view: { x: 0, y: 0, w: 1, h: 1 }, scale: 1 }),
@@ -727,7 +732,7 @@ describe('keys Cmd/Ctrl + C, X, V, D', () => {
     expect(r.page.live).toHaveLength(2);
   });
 
-  it('in the focus of a text block (typing) or a canvas they do nothing for blocks: Cmd+V does not paste a block, the keys are not stopped', () => {
+  it('in the focus of a text block or a canvas they do nothing for blocks: Cmd+V does not paste a block; in a text block the browser is stopped (10.3), in a canvas it is not', () => {
     const r = rig();
     r.tool.select(r.a);
     r.ctl.copy();
@@ -735,13 +740,14 @@ describe('keys Cmd/Ctrl + C, X, V, D', () => {
       r.state.focus = focus;
       const n = r.page.objects.length;
       const size = r.history.sizes.undo;
+      const stopped = focus === 'text' ? 1 : 0; // the keys of a text block never reach the keyboard field's own copy and paste
       for (const k of ['v', 'c', 'x', 'd']) {
         const e = key(k);
         expect(r.ctl.key(e)).toBe(false);
-        expect(e.prevented).toBe(0);
+        expect(e.prevented).toBe(stopped);
         const e2 = key(k, { ctrlKey: true });
         expect(r.ctl.key(e2)).toBe(false);
-        expect(e2.prevented).toBe(0);
+        expect(e2.prevented).toBe(stopped);
       }
       expect(r.page.objects).toHaveLength(n);
       expect(r.history.sizes.undo).toBe(size);

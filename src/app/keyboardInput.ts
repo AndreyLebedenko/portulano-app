@@ -102,6 +102,11 @@ export class KeyboardController {
     this.mirror.sync();
   }
 
+  /** Is `target` the hidden field of the keyboard (the keys that arrive from it are the typing of the block)? */
+  owns(target: EventTarget | null | undefined): boolean {
+    return target === this.el;
+  }
+
   /** The on-screen keyboard is open. */
   get softOpen(): boolean {
     return this.mode === 'soft';

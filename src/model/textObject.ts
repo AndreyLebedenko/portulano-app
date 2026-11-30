@@ -79,7 +79,7 @@ export const RULE_COLOR = '#c9d6ea';
 /** Below this many screen px per line the words are drawn as bars. */
 export const TEXT_LOD_PX = 6;
 const BAR_COLOR = '#9aa3b2';
-const TYPED_COLOR = '#1d1d1f';
+export const TYPED_COLOR = '#1d1d1f';
 
 function concat(a: Uint8Array, b: Uint8Array): Uint8Array {
   const out = new Uint8Array(a.length + b.length);

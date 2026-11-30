@@ -7,19 +7,23 @@
 // image, after the MVP) is copied and pasted by implementing PageObject and registering
 // its reviver, with no change to this file.
 //
-// Kinds of content: `blocks` (10.1) and `canvas-items` (10.2: the items of a lasso selection of
+// Kinds of content: `blocks` (10.1), `canvas-items` (10.2: the items of a lasso selection of
 // a canvas, strokes now and an image underlay later; each item kind is registered in canvasItems.ts and
-// is stored as the bytes of its own kind, strokes as an .ink file) are implemented; `flow-items` (a word
-// of a text block, 10.3) is declared so that the stored record does not change when it comes: a stored
-// record of a kind that is not implemented yet reads as an empty clipboard.
+// is stored as the bytes of its own kind, strokes as an .ink file) and `flow-items` (10.3: the words of a
+// text block, a handwritten one or a typed one, stored the way a text block keeps its flow in .wbpage:
+// the .ink of its strokes and the flow file) are implemented: a stored record of a kind that is not
+// known reads as an empty clipboard.
 //
 // Pure functions, no DOM; the IndexedDB side is app/clipboardStore.ts.
 
 import type { Rect, Vec } from '../view/camera';
+import { decodeInk, encodeInk } from '../ink/codec';
 import { canvasItemKind, groupsRect, shiftGroups, type ItemGroup } from './canvasItems';
+import { encodeFlow, flowStrokes, parseFlow } from './flowFormat';
 import { unionRects } from './growth';
 import { parseObjectRecord } from './page';
 import { inkRefFor, type ObjectRecord, type PageObject, type SerializedObject } from './pageObject';
+import type { FlowItem } from './textFlow';
 
 /** Version of the stored record. A record of another version reads as an empty clipboard. */
 export const CLIPBOARD_VERSION = 1;
@@ -65,8 +69,24 @@ export interface CanvasItemsEntry {
   groups: ItemsBlob[];
 }
 
-/** What the clipboard holds (the kind of 10.3 will join this union). */
-export type ClipboardEntry = BlocksEntry | CanvasItemsEntry;
+/**
+ * Words of a text block (10.3), copied without loss and in the very form the block keeps them in a .wbpage:
+ * `ink` is the .ink of the strokes of all the handwritten words, in flow order (every field of every point
+ * and stroke, `quantStep` included), `flow` the flow file (the order of the words, the range of strokes and
+ * the width of each handwritten word, the text of each typed one). Today one word is copied; the record holds
+ * a list, and nothing that reads it assumes one. `source.ids` holds the id of the source text block.
+ */
+export interface FlowItemsEntry {
+  version: number;
+  kind: 'flow-items';
+  source: ClipboardSource;
+  copiedAt: number;
+  ink: Uint8Array;
+  flow: Uint8Array;
+}
+
+/** What the clipboard holds. */
+export type ClipboardEntry = BlocksEntry | CanvasItemsEntry | FlowItemsEntry;
 
 const own = (b: Uint8Array): Uint8Array => b.slice();
 
@@ -129,6 +149,29 @@ export function placeItems(relative: readonly ItemGroup[], at: Vec): ItemGroup[]
   return shiftGroups(relative, at.x, at.y);
 }
 
+/**
+ * The entry for words of the text block `blockId` (null when there are none, or they cannot be put into
+ * bytes). The words are encoded the way the block saves its flow, so the entry owns its bytes.
+ */
+export function flowItemsEntry(items: readonly FlowItem[], pageId: string, blockId: string, now: number): FlowItemsEntry | null {
+  if (items.length === 0) return null;
+  try {
+    return { version: CLIPBOARD_VERSION, kind: 'flow-items', source: { pageId, ids: [blockId] }, copiedAt: now, ink: encodeInk(flowStrokes(items)), flow: encodeFlow(items) };
+  } catch {
+    return null;
+  }
+}
+
+/** The words of the entry as new objects (the strokes are read from the bytes anew every time); null when the bytes do not read or hold no word. */
+export function decodeFlowItems(e: FlowItemsEntry): FlowItem[] | null {
+  try {
+    const items = parseFlow(e.flow, decodeInk(e.ink));
+    return items.length > 0 ? items : null;
+  } catch {
+    return null;
+  }
+}
+
 // ---------- bytes (IndexedDB) ----------
 
 const MAGIC = [0x57, 0x42, 0x43, 0x42]; // "WBCB"
@@ -142,22 +185,27 @@ interface HeaderJson {
   /** Entry of canvas items: the frame and the kinds of items with their sizes in bytes. */
   from?: Rect;
   groups?: { kind: string; count: number; bytes: number }[];
+  /** Entry of words: sizes in bytes of the .ink and of the flow file. */
+  ink?: number;
+  flow?: number;
 }
 
 /** The entry as one byte string: magic, header length, header (JSON, UTF-8), then the blobs one after another. */
 export function encodeEntry(e: ClipboardEntry): Uint8Array {
-  const header: HeaderJson =
-    e.kind === 'blocks'
-      ? {
-          version: e.version,
-          kind: e.kind,
-          source: e.source,
-          copiedAt: e.copiedAt,
-          objects: e.objects.map((o) => ({ record: o.record, ink: o.ink.length, ...(o.flow ? { flow: o.flow.length } : {}) })),
-        }
-      : { version: e.version, kind: e.kind, source: e.source, copiedAt: e.copiedAt, from: e.from, groups: e.groups.map((g) => ({ kind: g.kind, count: g.count, bytes: g.data.length })) };
+  const common = { version: e.version, kind: e.kind, source: e.source, copiedAt: e.copiedAt };
+  let header: HeaderJson;
+  let blobs: Uint8Array[];
+  if (e.kind === 'blocks') {
+    header = { ...common, objects: e.objects.map((o) => ({ record: o.record, ink: o.ink.length, ...(o.flow ? { flow: o.flow.length } : {}) })) };
+    blobs = e.objects.flatMap((o) => (o.flow ? [o.ink, o.flow] : [o.ink]));
+  } else if (e.kind === 'canvas-items') {
+    header = { ...common, from: e.from, groups: e.groups.map((g) => ({ kind: g.kind, count: g.count, bytes: g.data.length })) };
+    blobs = e.groups.map((g) => g.data);
+  } else {
+    header = { ...common, ink: e.ink.length, flow: e.flow.length };
+    blobs = [e.ink, e.flow];
+  }
   const head = new TextEncoder().encode(JSON.stringify(header));
-  const blobs = e.kind === 'blocks' ? e.objects.flatMap((o) => (o.flow ? [o.ink, o.flow] : [o.ink])) : e.groups.map((g) => g.data);
   const out = new Uint8Array(8 + head.length + blobs.reduce((n, b) => n + b.length, 0));
   out.set(MAGIC, 0);
   new DataView(out.buffer).setUint32(4, head.length);
@@ -193,6 +241,7 @@ export function decodeEntry(bytes: Uint8Array): ClipboardEntry | null {
     const source: ClipboardSource = { pageId: src.pageId, ids: src.ids as string[] };
     if (o.kind === 'blocks') return decodeBlocks(bytes, 8 + headLen, o, source);
     if (o.kind === 'canvas-items') return decodeCanvasItems(bytes, 8 + headLen, o, source);
+    if (o.kind === 'flow-items') return decodeFlowEntry(bytes, 8 + headLen, o, source);
     return null;
   } catch {
     return null;
@@ -232,6 +281,14 @@ function decodeCanvasItems(bytes: Uint8Array, start: number, o: Record<string, u
   if (at !== bytes.length) return null;
   const e: CanvasItemsEntry = { version: CLIPBOARD_VERSION, kind: 'canvas-items', source, copiedAt: o.copiedAt as number, from: { x: f.x, y: f.y, w: f.w, h: f.h }, groups };
   return decodeItems(e) ? e : null; // a kind that is not registered, or bytes that do not read, are an empty clipboard
+}
+
+function decodeFlowEntry(bytes: Uint8Array, start: number, o: Record<string, unknown>, source: ClipboardSource): FlowItemsEntry | null {
+  if (source.ids.length !== 1 || !isLen(o.ink) || !isLen(o.flow) || start + o.ink + o.flow !== bytes.length) return null;
+  const ink = bytes.slice(start, start + o.ink);
+  const flow = bytes.slice(start + o.ink, start + o.ink + o.flow);
+  const e: FlowItemsEntry = { version: CLIPBOARD_VERSION, kind: 'flow-items', source, copiedAt: o.copiedAt as number, ink, flow };
+  return decodeFlowItems(e) ? e : null; // a flow that does not read against its .ink is an empty clipboard
 }
 
 // ---------- paste ----------

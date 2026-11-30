@@ -107,8 +107,10 @@ export class TextFocus {
   private readonly pause: WordPause;
   /** Gap where the next word goes (state of the focus, not data: neither saved nor in the history). */
   private cursor: Cursor = { index: 0, lineStart: false };
-  /** Selected word (index) or null; the cursor is not shown while a word is selected. */
-  private selected: number | null = null;
+  /** Selected word (index) or null; the cursor is not shown while a word is selected. Every change but the clipboard's own (`pasted`) makes the selection the author's. */
+  private _selected: number | null = null;
+  /** The selection was put by the clipboard (a pasted or duplicated word), not chosen by the author (step 10.3). */
+  private bufferSelected = false;
   /** Sample of the selected handwritten word in the zone (derived: see `sample`). */
   private sampleCache: { glyph: InkGlyph; w: number; strokes: Stroke[]; outlines: OutlineCache } | null = null;
   /** The word being typed with the keyboard (a draft of the block until it is finished). */
@@ -145,6 +147,15 @@ export class TextFocus {
       ceilingText: () => this.host.ceilingText,
       changed: () => this.typedChanged(),
     });
+  }
+
+  private get selected(): number | null {
+    return this._selected;
+  }
+
+  private set selected(v: number | null) {
+    this._selected = v;
+    this.bufferSelected = false;
   }
 
   get block(): TextObject | null {
@@ -191,6 +202,15 @@ export class TextFocus {
   get selectedIndex(): number | null {
     const o = this.obj;
     return o && this.selected !== null && this.selected < o.items.length ? this.selected : null;
+  }
+
+  /**
+   * Is the selected word selected by the clipboard (it was just pasted or duplicated) and not by the author's tap?
+   * Then the next "Вставить" goes after it instead of replacing it. Any other action on the selection (a tap, writing,
+   * typing, deleting, undo, redo, a new focus) makes it the author's.
+   */
+  get selectedByBuffer(): boolean {
+    return this.selectedIndex !== null && this.bufferSelected;
   }
 
   /**
@@ -341,6 +361,22 @@ export class TextFocus {
     }
     this.host.redrawMain();
     this.stateChanged();
+  }
+
+  /**
+   * `count` words were put into the flow from gap `at` by the clipboard (step 10.3; the edit is already recorded):
+   * the last of them is selected, by the clipboard (see `selectedByBuffer`; the cursor, not shown while a word is selected, stands after them), the line is
+   * brought into view.
+   */
+  pasted(at: number, count: number): void {
+    const obj = this.obj;
+    if (!obj || count < 1) return;
+    this.selected = Math.min(at + count - 1, obj.items.length - 1);
+    this.bufferSelected = true;
+    this.cursor = { index: at + count, lineStart: false };
+    this.host.redrawMain();
+    this.stateChanged();
+    this.wordAdded(obj, this.cursorLineRect(obj));
   }
 
   /** Screen rectangle where a pen tap counts: the block, wider when a long word runs past its right edge. */
