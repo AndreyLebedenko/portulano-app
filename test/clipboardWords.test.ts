@@ -246,7 +246,8 @@ function rig(o: Options = {}) {
     showPasted: () => {},
     canvas: () => null,
     itemSelection: () => null,
-    canvasView: () => ({ view: { x: 0, y: 0, w: 1, h: 1 }, scale: 1 }),
+    finishPen: () => {},
+    sheetView: () => ({ view: { x: 0, y: 0, w: 1, h: 1 }, scale: 1 }),
     deleteItems: () => {},
     showPastedItems: () => {},
     text: () => (state.focus === 'text' && tf.block ? { obj: tf.block, selected: tf.selectedIndex, selectedByBuffer: tf.selectedByBuffer, cursor: tf.cursorIndex } : null),
@@ -866,6 +867,7 @@ describe('the "Вставить" button and the panels', () => {
       cut: act('cut'),
       duplicate: act('duplicate'),
       keyboard: act('keyboard'),
+      selectAll: act('selectAll'),
       paste: act('paste'),
     });
     const kids = text.children as (Node & { onclick?: () => void })[];

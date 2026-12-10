@@ -1,17 +1,21 @@
 // Page-scope edits as undoable commands (Р-6.10, М-4, М-6): create, delete, move
-// and resize a block; and the text-block edits of its flow (Р-5.4: a word or a phrase inserted, a word deleted, replaced, split in two; step 3.5: a typed word is a TextWord in the same edits).
+// and resize a block; pasting canvas items into a canvas or onto the page and moving annotation strokes into
+// a new canvas (Р-10.2); and the text-block edits of its flow (Р-5.4: a word or a phrase inserted, a word deleted, replaced, split in two; step 3.5: a typed word is a TextWord in the same edits).
 // Each function applies the edit to the model and returns the command to record
 // (null when nothing changed or the edit was refused).
 
-import { translateStroke, type Stroke } from '../ink/stroke';
+import { strokeBBox, translateStroke, type Stroke } from '../ink/stroke';
 import type { Rect, Vec } from '../view/camera';
+import { ANNOTATIONS_KEY, bboxToRect } from './annotations';
 import type { CanvasObject } from './canvasObject';
-import { addGroups, type ItemGroup } from './canvasItems';
+import { addGroups, groupsGoOnPage, groupsRect, scaleGroups, type ItemGroup } from './canvasItems';
 import { decodeItems, entryBounds, pasteItems, placeItems, type ClipboardEntry } from './clipboard';
+import { unionRects } from './growth';
 import { StrokesEdit, type CanvasEdit, type Command, type History, type StrokeLayer } from './history';
 import { decodeInk } from '../ink/codec';
 import { reviveObject } from './objectKinds';
 import type { Block, Page } from './page';
+import { MIN_BLOCK_H, MIN_BLOCK_W } from './placement';
 import { LINE_HEIGHT, NEW_TEXT_W, type FlowItem, type InkGlyph } from './textFlow';
 import type { TextObject } from './textObject';
 
@@ -82,17 +86,90 @@ export function pasteBlocks(page: Page, entry: ClipboardEntry, at: Vec): { objs:
 
 /**
  * Pastes the canvas items of a clipboard entry into `canvas` with the top-left corner of their frame at `at`
- * (local coordinates of the canvas): the items are new objects, the bytes are the same. ONE command in the
- * history of the canvas: undo takes them all out, redo brings them back. Null when the entry holds no items,
- * its bytes do not read, or the canvas is read-only (nothing changes then).
+ * (local coordinates of the canvas): the items are new objects, `scale` times the size they were copied at (1:
+ * the bytes are the same). ONE command in the history of the canvas: undo takes them all out, redo brings them
+ * back. Null when the entry holds no items, its bytes do not read, or the canvas is read-only (nothing changes then).
  */
-export function pasteCanvasItems(canvas: CanvasObject, entry: ClipboardEntry, at: Vec): { groups: ItemGroup[]; cmd: CanvasEdit } | null {
+export function pasteCanvasItems(canvas: CanvasObject, entry: ClipboardEntry, at: Vec, scale = 1): { groups: ItemGroup[]; cmd: CanvasEdit } | null {
   if (entry.kind !== 'canvas-items' || canvas.broken) return null;
   const relative = decodeItems(entry);
   if (!relative) return null;
-  const groups = placeItems(relative, at);
+  const groups = placeItems(scaleGroups(relative, scale), at);
   const cmd = addGroups(canvas, groups);
   return cmd ? { groups, cmd } : null;
+}
+
+/**
+ * Pastes the canvas items of a clipboard entry onto the page itself, into the annotation layer, with the top-left
+ * corner of their frame at `at` (page coordinates), at the size they have. ONE command in the history of the page.
+ * Null when the entry holds no items or an item that cannot lie on the page, the layer is read-only, or the page
+ * would grow past the ceiling (nothing changes then).
+ */
+export function pasteAnnotationItems(page: Page, entry: ClipboardEntry, at: Vec): { groups: ItemGroup[]; cmd: CanvasEdit } | null {
+  if (entry.kind !== 'canvas-items' || page.annotations.broken) return null;
+  const relative = decodeItems(entry);
+  if (!relative || !groupsGoOnPage(relative)) return null;
+  const groups = placeItems(relative, at);
+  const rect = groupsRect(groups);
+  if (!rect || !page.canPlace(rect)) return null;
+  const cmd = addGroups(page.annotations, groups);
+  return cmd ? { groups, cmd } : null;
+}
+
+/** Margin around the strokes inside a canvas made from them, page units. */
+export const INK_CANVAS_PAD = 24;
+
+/**
+ * The block of a canvas made around `strokes` (page coordinates; at least one): their frame with INK_CANVAS_PAD
+ * around, not smaller than the smallest block (a small drawing is centred in it). The origin is a whole page
+ * unit, so the strokes keep their exact places when they become local to it.
+ */
+export function canvasRectAround(strokes: readonly Stroke[]): Rect {
+  const u = unionRects(strokes.map((s) => bboxToRect(strokeBBox(s))))!;
+  const span = (lo: number, len: number, min: number): [number, number] => {
+    const a = Math.floor(lo - INK_CANVAS_PAD);
+    const size = Math.ceil(lo + len + INK_CANVAS_PAD) - a;
+    return size >= min ? [a, size] : [a - Math.floor((min - size) / 2), min];
+  };
+  const [x, w] = span(u.x, u.w, MIN_BLOCK_W);
+  const [y, h] = span(u.y, u.h, MIN_BLOCK_H);
+  return { x, y, w, h };
+}
+
+/**
+ * "В новый canvas" (Р-10.2): the `picked` annotation strokes move into a new canvas around them and stay where
+ * they are on the screen (local coordinates = page units from the origin of the block); colour, width and
+ * pressure do not change. ONE command: undo gives the annotations back exactly as they were and takes the block
+ * off the page. Null when none of the strokes is an annotation, the layer is read-only or the block would push
+ * the page past the ceiling (nothing changes then).
+ */
+export function annotationsToCanvas(page: Page, picked: ReadonlySet<Stroke>): { obj: CanvasObject; cmd: Command } | null {
+  const layer = page.annotations;
+  if (layer.broken) return null;
+  const before = layer.strokes;
+  const moved = before.filter((s) => picked.has(s));
+  if (moved.length === 0) return null;
+  const after = before.filter((s) => !picked.has(s));
+  const rect = canvasRectAround(moved);
+  const obj = page.addCanvas(rect); // the ceiling: the block covers the strokes, wherever they are now
+  if (!obj) return null;
+  obj.setStrokes(moved.map((s) => translateStroke(s, -rect.x, -rect.y)));
+  layer.setStrokes(after);
+  return {
+    obj,
+    cmd: {
+      target: obj.id,
+      targets: [obj.id, ANNOTATIONS_KEY],
+      undo: () => {
+        layer.setStrokes(before);
+        page.deleteObject(obj);
+      },
+      redo: () => {
+        page.restoreObject(obj);
+        layer.setStrokes(after);
+      },
+    },
+  };
 }
 
 /** Moves the block (content and contentHash unchanged). */

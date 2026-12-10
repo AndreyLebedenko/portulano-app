@@ -1,9 +1,9 @@
 // Page app: cameras, focus mode, input routing, undo/redo and the frame loop.
 // Rendering of the page is in pageView.ts, previews in previews.ts, panels in
 // toolbars.ts, the minimap in minimapView.ts, loading/saving in session.ts, pen
-// gestures in penTools.ts / selectTool.ts / lassoTool.ts, text focus and its input
+// gestures in penTools.ts / selectTool.ts / lassoTool.ts (in canvas focus and, for annotations, on the page), text focus and its input
 // zone in textFocus.ts, the keyboard of a text block in keyboardInput.ts, copy and paste of blocks and of
-// the strokes of the lasso in clipboardController.ts; logic lives in the pure modules (model/, view/, ink/, input/).
+// the strokes of the lasso (of a canvas or of the page) in clipboardController.ts; logic lives in the pure modules (model/, view/, ink/, input/).
 
 import type { Stroke } from '../ink/stroke';
 import { InputLayer } from '../input/dom';
@@ -37,12 +37,12 @@ import { ClipboardStore } from './clipboardStore';
 import { Diagnostics } from './diagnostics';
 import { DiagPanel } from './diagPanel';
 import { KeyboardController } from './keyboardInput';
-import { LassoTool } from './lassoTool';
+import { LassoTool, type LassoSheet } from './lassoTool';
 import type { ClipboardHost } from './clipboardController';
 import { MinimapView } from './minimapView';
 import { overviewCamera, renderPage } from './pageView';
 import { drawFinishedInWindow, focusGeometry, focusPenGesture } from './focusView';
-import { CONSUMED, EraseGesture, InkGesture, type PenGesture } from './penTools';
+import { CONSUMED, EraseGesture, InkGesture, gestureAfterCommand, type PenGesture } from './penTools';
 import { rectDistance } from './previewPlan';
 import { PreviewManager } from './previews';
 import type { TransferHost } from './pageTransfer';
@@ -50,10 +50,11 @@ import { SelectTool, type SelectHost } from './selectTool';
 import { browserClipboard } from './systemClipboard';
 import { PageSession, TEST_PAGE_TITLE, openTestPage, openUserPage } from './session';
 import { PageStore } from './storage';
+import { shortcutKey } from './shortcuts';
 import { ShowUi, createShowControl } from './showUi';
 import { ShowButton, type SnapshotScene } from './snapshot';
 import { TextFocus } from './textFocus';
-import { Toast, Toolbars, initialTools, renderCrumbs } from './toolbars';
+import { Toast, Toolbars, initialTools, renderCrumbs, type PageTool } from './toolbars';
 
 const FOCUS_ANIM_MS = 350;
 const CRUMB_ANIM_MS = 300;
@@ -64,6 +65,8 @@ const FOCUS_FILL = 0.92;
 const FRAME_WORK_MS = 8;
 const MIN_SLICE_MS = 2;
 const CEILING = `${MAX_PAGE_SIDE.toLocaleString('ru-RU')} × ${MAX_PAGE_SIDE.toLocaleString('ru-RU')}`;
+/** Open dialogs (the key of the relay, the menu of the show, its QR code): their keys are theirs. */
+const DIALOGS = '.key-dialog, .show-menu, .qr-screen';
 
 interface Anim extends Motion {
   done?: () => void;
@@ -129,7 +132,12 @@ export class App {
   private readonly lasso = new LassoTool(
     this.host,
     $('lassobar'),
-    { copy: () => this.clipboard.copy(), cut: () => this.clipboard.cut(), duplicate: () => this.clipboard.duplicate() },
+    {
+      copy: () => this.clipboard.copy(),
+      cut: () => this.clipboard.cut(),
+      duplicate: () => this.clipboard.duplicate(),
+      toCanvas: () => this.toNewCanvas(),
+    },
     () => workArea(this.W, this.H, this.bars),
   );
   private readonly text = new TextFocus(
@@ -205,13 +213,23 @@ export class App {
       cut: () => this.clipboard.cut(),
       duplicate: () => this.clipboard.duplicate(),
       keyboard: () => this.keyboard.toggle(),
+      selectAll: () => this.selectAll(),
       paste: () => this.clipboard.paste(),
     });
 
     this.resize();
     window.addEventListener('resize', () => this.resize());
-    // Cmd/Ctrl + C, X, V, D of an external keyboard (outside focus, in canvas focus and in text focus, where they come from the keyboard field of the block, step 10.3).
-    document.addEventListener('keydown', (e) => void this.clipboard.key(e));
+    // Cmd/Ctrl + C, X, V, D of an external keyboard (outside focus, in canvas focus and in text focus, where they come from the keyboard field of the block, step 10.3),
+    // and Cmd/Ctrl + A while the lasso is the tool (shortcuts.ts).
+    document.addEventListener('keydown', (e) =>
+      shortcutKey(e, {
+        dialogOpen: () => document.querySelector(DIALOGS) !== null,
+        isTypingField: (t) => this.keyboard.owns(t),
+        lassoOn: () => this.lassoSheet() !== null,
+        selectAll: () => this.selectAll(),
+        clipboard: (k) => void this.clipboard.key(k),
+      }),
+    );
     void this.clipboard.load().then(() => this.refreshButtons());
     this.buildUi();
     const flush = () => {
@@ -405,6 +423,7 @@ export class App {
     this.camTouched = true;
     this.cancelPen();
     this.select.clear();
+    this.lasso.clear();
     this.savedPageCam = this.pageCam;
     this.focus = b;
     this.vectorBlock = b;
@@ -545,10 +564,51 @@ export class App {
     }
     if (tools.pageTool === 'newCanvas' || tools.pageTool === 'newText') return this.newBlock(toWorld(this.pageCam, first), tools.pageTool === 'newText');
     if (this.session!.page.annotations.broken) return this.refuse('Аннотации не прочитались и открыты только для просмотра');
+    if (tools.pageTool === 'lasso') {
+      this.gesture = this.lasso.down(first, this.session!.page.annotations, this.pageCam);
+      return;
+    }
     this.gesture =
       tools.pageTool === 'eraser'
         ? new EraseGesture(this.host, 'annotations', this.pageCam, points)
         : new InkGesture(this.host, 'annotations', this.pageCam, { color: tools.annColor, widthPx: tools.annWidth }, points);
+  }
+
+  // ---------- lasso: "Выделить всё", "В новый canvas" ----------
+
+  /** The sheet the lasso works on now: the canvas in focus, or outside focus the annotations of the page; null when the lasso is not the tool. */
+  private lassoSheet(): LassoSheet | null {
+    const page = this.page;
+    const tools = this.toolbars.state;
+    if (!page) return null;
+    if (this.focus) return this.focus.kind === 'canvas' && tools.focusTool === 'lasso' ? this.focus : null;
+    return tools.pageTool === 'lasso' ? page.annotations : null;
+  }
+
+  /** "Выделить всё": every stroke of the sheet, those off the screen too. */
+  private selectAll(): void {
+    const sheet = this.lassoSheet();
+    if (!sheet) return;
+    this.cancelPen();
+    if (sheet.broken) return this.toast(this.focus ? 'Блок не прочитался и открыт только для просмотра' : 'Аннотации не прочитались и открыты только для просмотра');
+    this.lasso.select(sheet, sheet.strokes);
+  }
+
+  /** "В новый canvas": the new block is selected with "Выбор", as after a paste. */
+  private toNewCanvas(): void {
+    const obj = this.lasso.toNewCanvas();
+    if (!obj) return;
+    this.usePageTool('select');
+    this.select.select(obj);
+    this.keepVector = obj; // vectors until its first preview, so the strokes do not blink out
+    this.updateUi();
+  }
+
+  /** Sets the page tool from code; the selection of another tool goes, as on a tap on the panel. */
+  private usePageTool(tool: PageTool): void {
+    this.toolbars.state.pageTool = tool;
+    if (tool !== 'select') this.select.clear();
+    if (tool !== 'lasso') this.lasso.clear();
   }
 
   private refuse(msg: string): void {
@@ -624,26 +684,32 @@ export class App {
         const p = toWorld(app.pageCam, { x: a.x, y: a.y });
         return { x: p.x, y: p.y, w: a.w / app.pageCam.scale, h: a.h / app.pageCam.scale };
       },
+      finishPen: () => {
+        app.gesture = gestureAfterCommand(app.gesture);
+        app.activeDirty = true;
+      },
       deleteSelected: () => app.select.deleteSelected(),
       record: (cmd, scope) => app.record(cmd, scope),
       showPasted: (objs) => {
-        app.toolbars.state.pageTool = 'select'; // the pasted block is selected and can be dragged at once
+        app.usePageTool('select'); // the pasted block is selected and can be dragged at once
         app.select.select(objs[objs.length - 1] ?? null);
         app.updateUi();
       },
       canvas: () => (app.focus?.kind === 'canvas' ? app.focus : null),
       itemSelection: () => {
         const s = app.lasso.selection;
-        return s && s.obj === app.focus ? { obj: s.obj, groups: [{ kind: STROKE_KIND, items: s.strokes }] } : null;
+        return s && s.obj === (app.focus ?? app.page?.annotations) ? { obj: s.obj, groups: [{ kind: STROKE_KIND, items: s.strokes }] } : null;
       },
-      canvasView: () => {
-        const cam = app.canvasCam();
+      sheetView: () => {
+        const cam = app.focus ? app.canvasCam() : app.pageCam;
         return { view: localArea(cam, workArea(app.W, app.H, app.bars)), scale: cam.scale };
       },
       deleteItems: () => app.lasso.deleteSelected(),
-      showPastedItems: (canvas, groups) => {
-        app.toolbars.state.focusTool = 'lasso'; // the pasted strokes are selected and can be dragged at once
-        app.lasso.select(canvas, groups.filter((g) => g.kind === STROKE_KIND).flatMap((g) => g.items as Stroke[]));
+      showPastedItems: (sheet, groups) => {
+        // The pasted strokes are selected and can be dragged at once.
+        if (app.focus) app.toolbars.state.focusTool = 'lasso';
+        else app.usePageTool('lasso');
+        app.lasso.select(sheet, groups.filter((g) => g.kind === STROKE_KIND).flatMap((g) => g.items as Stroke[]));
         app.updateUi();
       },
       text: () => {
@@ -772,10 +838,11 @@ export class App {
       this.lasso.drawOverlay(ctx, this.canvasCam(), workArea(this.W, this.H, this.bars));
     } else {
       this.select.drawOverlay(ctx, this.pageCam);
+      this.lasso.drawOverlay(ctx, this.pageCam, { x: 0, y: 0, w: this.W, h: this.H });
       this.minimap.draw(page, this.pageCam, this.W, this.H, this.dpr);
     }
     this.select.layoutBar(this.pageCam, this.W, this.H, !this.focus && !this.anim, this.bars);
-    this.lasso.layoutBar(this.canvasCam(), this.W, this.H, this.focus !== null && !this.anim, this.bars);
+    this.lasso.layoutBar(this.focus ? this.canvasCam() : this.pageCam, this.W, this.H, !this.anim, this.bars);
   }
 
   private renderActive(): void {
@@ -801,14 +868,24 @@ export class App {
   private toolsChanged(): void {
     const t = this.toolbars.state;
     if (t.pageTool !== 'select') this.select.clear();
-    if (t.focusTool !== 'lasso') this.lasso.clear();
+    if ((this.focus ? t.focusTool : t.pageTool) !== 'lasso') this.lasso.clear();
     this.updateUi();
   }
 
   private refreshButtons(): void {
     this.keyboard.sync(); // every change of the typed word (finished by a tap, undo, exit…) passes here
     const h = this.focus ? this.histories.peek(this.focus) : this.histories.page;
-    this.toolbars.update(this.focus?.kind ?? 'page', this.session !== null, h?.canUndo ?? false, h?.canRedo ?? false, this.text.selectedIndex !== null, this.keyboard.softOpen, this.clipboard.canPaste);
+    const sheet = this.lassoSheet();
+    this.toolbars.update(
+      this.focus?.kind ?? 'page',
+      this.session !== null,
+      h?.canUndo ?? false,
+      h?.canRedo ?? false,
+      this.text.selectedIndex !== null,
+      this.keyboard.softOpen,
+      this.clipboard.canPaste,
+      sheet !== null && sheet.strokes.length > 0,
+    );
   }
 
   private updateUi(): void {

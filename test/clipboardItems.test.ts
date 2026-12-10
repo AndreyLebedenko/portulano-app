@@ -19,7 +19,7 @@ import type { Stroke } from '../src/ink/stroke';
 import { STROKE_KIND, registerCanvasItemKind, unregisterCanvasItemKind, type CanvasItemKind, type ItemGroup } from '../src/model/canvasItems';
 import type { CanvasObject } from '../src/model/canvasObject';
 import { CLIPBOARD_VERSION, ITEMS_OFFSET_PX, canvasItemsEntry, decodeEntry, decodeItems, encodeEntry, itemsPosition, placeItems } from '../src/model/clipboard';
-import { pasteCanvasItems, resizeBlock } from '../src/model/edits';
+import { pasteAnnotationItems, pasteCanvasItems, resizeBlock } from '../src/model/edits';
 import { History, type CanvasEdit, type Command } from '../src/model/history';
 import { Page } from '../src/model/page';
 import { IDENTITY, composeCanvas, toScreen, toWorld, type Camera, type Rect, type Vec } from '../src/view/camera';
@@ -221,7 +221,8 @@ function rig(o: RigOptions = {}) {
       const sel = lasso.selection;
       return sel && sel.obj === state.canvas ? { obj: sel.obj, groups: groupOf(sel.strokes) } : null;
     },
-    canvasView: () => ({ view: localArea(state.cam, work), scale: state.cam.scale }),
+    finishPen: () => {},
+    sheetView: () => ({ view: localArea(state.cam, work), scale: state.cam.scale }),
     deleteItems: () => lasso.deleteSelected(),
     showPastedItems: (canvas, groups) => {
       shown.push([...groups]);
@@ -632,7 +633,7 @@ describe('the "Вставить" button', () => {
   beforeEach(() => vi.stubGlobal('document', { createElement: () => ({ addEventListener() {}, textContent: '' }) }));
   afterEach(() => vi.unstubAllGlobals());
 
-  it('items: only with canvas items in the clipboard and in canvas focus; blocks: only with a block and outside focus', () => {
+  it('items: with canvas items in the clipboard, in canvas focus and on the page (into the annotations), never in text focus', () => {
     const r = rig();
     r.a.setStrokes([A]);
     expect(r.ctl.canPaste).toBe(false);
@@ -640,21 +641,27 @@ describe('the "Вставить" button', () => {
     r.ctl.copy();
     expect(r.ctl.canPaste).toBe(true); // canvas focus
     r.state.focus = 'page';
-    expect(r.ctl.canPaste).toBe(false); // outside focus only blocks
+    expect(r.ctl.canPaste).toBe(true); // on the page too, into the annotations (step 10.4)
     r.state.focus = 'text';
     expect(r.ctl.canPaste).toBe(false);
     const e = r.ctl.entry;
     expect(pasteAvailable(e, 'canvas')).toBe(true);
-    expect(pasteAvailable(e, 'page')).toBe(false);
+    expect(pasteAvailable(e, 'page')).toBe(true);
     expect(pasteAvailable(e, 'text')).toBe(false);
     expect(pasteAvailable(null, 'canvas')).toBe(false);
-    // a refused click on a hidden button pastes nothing
-    r.state.focus = 'page';
-    r.ctl.paste();
+    // a refused click on a hidden button pastes nothing, neither into a canvas nor onto the page
     r.state.focus = 'text';
     r.ctl.paste();
     expect(r.strokesOf()).toEqual([A]);
-    expect(r.hist(r.a.id).sizes.undo).toBe(0);
+    expect(r.page.annotations.strokes).toEqual([]);
+    expect(r.shown).toEqual([]);
+    expect([r.pageHistory.sizes.undo, r.hist(r.a.id).sizes.undo]).toEqual([0, 0]);
+    // on the page the same button puts the strokes into the annotations, not into the canvas they came from
+    r.state.focus = 'page';
+    r.ctl.paste();
+    expect(r.page.annotations.strokes).toHaveLength(1);
+    expect(r.strokesOf()).toEqual([A]);
+    expect([r.pageHistory.sizes.undo, r.hist(r.a.id).sizes.undo]).toEqual([1, 0]);
   });
 
   it('a block in the clipboard does not paste into a canvas; copying strokes replaces the block in the single clipboard', () => {
@@ -674,6 +681,12 @@ describe('the "Вставить" button', () => {
     expect(ctl.entry?.kind).toBe('canvas-items');
     expect(ctl.canPaste).toBe(true);
     r.state.focus = 'page';
+    expect(ctl.canPaste).toBe(true);
+    const blocks = r.page.live.length;
+    ctl.paste(); // the strokes, not the block that was in the clipboard before them
+    expect(r.page.live).toHaveLength(blocks);
+    expect(r.page.annotations.strokes).toHaveLength(1);
+    r.state.focus = 'text';
     expect(ctl.canPaste).toBe(false);
   });
 
@@ -705,7 +718,7 @@ describe('the "Вставить" button', () => {
   it('the panels: the pen panel has its own "Вставить", shown in canvas focus only, the page panel\'s in page mode only', () => {
     vi.stubGlobal('document', { createElement: () => fakeNode() });
     const [pen, page, text] = [fakeNode(), fakeNode(), fakeNode()];
-    const bars = new Toolbars(initialTools(), pen as never, page as never, text as never, () => {}, { undo() {}, redo() {}, deleteWord() {}, copy() {}, cut() {}, duplicate() {}, keyboard() {}, paste() {} });
+    const bars = new Toolbars(initialTools(), pen as never, page as never, text as never, () => {}, { undo() {}, redo() {}, deleteWord() {}, copy() {}, cut() {}, duplicate() {}, keyboard() {}, selectAll() {}, paste() {} });
     const pasteOf = (bar: ReturnType<typeof fakeNode>) => (bar.children as ReturnType<typeof fakeNode>[]).find((c) => c.textContent === 'Вставить')!;
     expect(pasteOf(pen)).toBeDefined();
     expect(pasteOf(page)).toBeDefined();
@@ -792,6 +805,7 @@ describe('the clipboard goes through the kinds of canvas item', () => {
     kind: 'fake-image',
     bounds: (f) => ({ minX: f.at.x, minY: f.at.y, maxX: f.at.x + 10, maxY: f.at.y + 6 }),
     translate: (f, dx, dy) => ({ ...f, at: { x: f.at.x + dx, y: f.at.y + dy } }),
+    scale: (f, k) => ({ ...f, at: { x: f.at.x * k, y: f.at.y * k } }),
     encode: (items) => new TextEncoder().encode(JSON.stringify(items)),
     decode: (b) => JSON.parse(new TextDecoder().decode(b)) as Fake[],
     has: (_c, f) => store.some((g) => g.label === f.label && Math.abs(g.at.x - f.at.x) < 1e-9 && Math.abs(g.at.y - f.at.y) < 1e-9),
@@ -852,6 +866,34 @@ describe('the clipboard goes through the kinds of canvas item', () => {
     expect(decodeEntry(bytes)).not.toBeNull();
     unregisterCanvasItemKind('fake-image');
     expect(decodeEntry(bytes)).toBeNull();
+  });
+
+  it('a paste into a canvas that does not show it all shrinks a kind through its own `scale`', () => {
+    const r = rig({ depth: 100, at: { x: 0, y: 0 } }); // 10 × 6 local units are visible
+    const items: Fake[] = [{ at: { x: 100, y: 50 }, label: 'logo' }, { at: { x: 130, y: 70 }, label: 'photo' }]; // the frame is 40 × 26
+    const own: ClipboardHost = { ...r.host, itemSelection: () => ({ obj: r.a, groups: [{ kind: 'fake-image', items }] }) };
+    const ctl = new ClipboardController(own, r.store, { system: null, now: r.now });
+    ctl.copy();
+    ctl.paste();
+    const k = Math.min(10 / 40, 6 / 26);
+    expect(store).toHaveLength(2);
+    expect(store[1]!.at.x - store[0]!.at.x).toBeCloseTo(30 * k, 9);
+    expect(store[1]!.at.y - store[0]!.at.y).toBeCloseTo(20 * k, 9);
+  });
+
+  it('a kind that cannot lie on the page is not pasted into the annotations: nothing changes', () => {
+    const r = rig();
+    const items: Fake[] = [{ at: { x: 100, y: 50 }, label: 'logo' }];
+    const own: ClipboardHost = { ...r.host, itemSelection: () => ({ obj: r.a, groups: [{ kind: 'fake-image', items }] }) };
+    const ctl = new ClipboardController(own, r.store, { system: null, now: r.now });
+    ctl.copy();
+    r.state.focus = 'page';
+    expect(pasteAnnotationItems(r.page, ctl.entry!, { x: 0, y: 0 })).toBeNull();
+    ctl.paste();
+    expect(edits).toEqual([]);
+    expect(store).toEqual([]);
+    expect(r.page.annotations.strokes).toEqual([]);
+    expect(r.pageHistory.sizes.undo).toBe(0);
   });
 
   it('strokes and another kind in one selection are ONE step of the history, undone together', () => {

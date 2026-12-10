@@ -2,8 +2,10 @@
 // 4 colours). In text focus: the text panel (the pen writes in the input zone; the
 // pen tap moves the cursor / selects a word; "Копировать", "Вырезать", "Дублировать" and "Удалить слово" while a
 // word is selected (step 10.3); "Клавиатура" raises the on-screen keyboard, step 3.5). Outside focus: the page toolbar (Р-6.10, Р-5.5): select,
-// quick pen, eraser, new canvas, new text, plus width and colour for annotations.
-// The page panel also has "Вставить" (only while the clipboard holds a block, step 10.1); the pen panel has
+// quick pen, lasso, eraser, new canvas, new text, plus width and colour for annotations.
+// While the lasso is the tool, the page panel and the pen panel have "Выделить всё" (step 10.4; off while the
+// sheet has no strokes).
+// The page panel also has "Вставить" (only while the clipboard holds a block or canvas items, steps 10.1, 10.4); the pen panel has
 // "Вставить" too (only while the clipboard holds items of a canvas, step 10.2), and so has the text panel (only
 // while it holds a word, step 10.3): one command, which one it is depends on the focus.
 // All end with "Отменить" / "Повторить" (disabled when there is nothing to undo/redo).
@@ -12,7 +14,7 @@ import { crumbLabel, type Crumb, type Breadcrumbs } from '../view/breadcrumbs';
 import { COLORS, WIDTHS_PX, colorHex } from './scene';
 
 export type FocusTool = 'pen' | 'eraser' | 'lasso';
-export type PageTool = 'select' | 'quickPen' | 'eraser' | 'newCanvas' | 'newText';
+export type PageTool = 'select' | 'quickPen' | 'lasso' | 'eraser' | 'newCanvas' | 'newText';
 /** Which bottom panel is shown: outside focus, in canvas focus, in text focus. */
 export type BarMode = 'page' | 'canvas' | 'text';
 
@@ -73,7 +75,9 @@ export interface UndoActions {
   duplicate: () => void;
   /** Text panel: show / hide the on-screen keyboard. */
   keyboard: () => void;
-  /** "Вставить" of the page panel (a block, step 10.1), of the pen panel (canvas items, step 10.2) and of the text panel (a word, step 10.3). */
+  /** "Выделить всё" of the page panel and of the pen panel, shown while the lasso is the tool. */
+  selectAll: () => void;
+  /** "Вставить" of the page panel (a block or strokes, steps 10.1, 10.4), of the pen panel (canvas items, step 10.2) and of the text panel (a word, step 10.3). */
   paste: () => void;
 }
 
@@ -103,6 +107,8 @@ export class Toolbars {
   private readonly paste: HTMLButtonElement;
   private readonly pasteItems: HTMLButtonElement;
   private readonly pasteWord: HTMLButtonElement;
+  private readonly selectAllPage: HTMLButtonElement;
+  private readonly selectAllPen: HTMLButtonElement;
   private readonly label: HTMLSpanElement;
 
   constructor(
@@ -130,6 +136,7 @@ export class Toolbars {
       [
         { label: 'Выбор', on: () => s.pageTool === 'select', pick: () => (s.pageTool = 'select') },
         { label: 'Быстрое перо', on: () => s.pageTool === 'quickPen', pick: () => (s.pageTool = 'quickPen') },
+        { label: 'Лассо', on: () => s.pageTool === 'lasso', pick: () => (s.pageTool = 'lasso') },
         { label: 'Ластик', on: () => s.pageTool === 'eraser', pick: () => (s.pageTool = 'eraser') },
         { label: 'Новый canvas', on: () => s.pageTool === 'newCanvas', pick: () => (s.pageTool = 'newCanvas') },
         { label: 'Новый текст', on: () => s.pageTool === 'newText', pick: () => (s.pageTool = 'newText') },
@@ -166,14 +173,17 @@ export class Toolbars {
     this.deleteWord.textContent = 'Удалить слово';
     this.deleteWord.addEventListener('click', undo.deleteWord);
     textbar.appendChild(this.deleteWord);
-    const pasteButton = (bar: HTMLElement) => {
+    const hiddenButton = (bar: HTMLElement, label: string, onClick: () => void) => {
       const b = document.createElement('button');
-      b.textContent = 'Вставить';
-      b.classList.add('hidden'); // shown only while the clipboard holds what this panel can paste (update)
-      b.addEventListener('click', undo.paste);
+      b.textContent = label;
+      b.classList.add('hidden'); // shown by update
+      b.addEventListener('click', onClick);
       bar.appendChild(b);
       return b;
     };
+    this.selectAllPage = hiddenButton(pagebar, 'Выделить всё', undo.selectAll);
+    this.selectAllPen = hiddenButton(penbar, 'Выделить всё', undo.selectAll);
+    const pasteButton = (bar: HTMLElement) => hiddenButton(bar, 'Вставить', undo.paste); // while the clipboard holds what this panel can paste
     this.paste = pasteButton(pagebar);
     this.pasteItems = pasteButton(penbar);
     this.pasteWord = pasteButton(textbar);
@@ -187,7 +197,11 @@ export class Toolbars {
     return (r.height > 0 ? Math.max(0, viewH - r.top) : 0) + BAR_GAP;
   }
 
-  update(mode: BarMode, ready: boolean, canUndo: boolean, canRedo: boolean, wordSelected = false, keyboardOpen = false, canPaste = false): void {
+  /** `hasStrokes`: the sheet of the lasso (the canvas in focus, the annotations of the page) has something to select. */
+  update(mode: BarMode, ready: boolean, canUndo: boolean, canRedo: boolean, wordSelected = false, keyboardOpen = false, canPaste = false, hasStrokes = false): void {
+    this.selectAllPage.classList.toggle('hidden', mode !== 'page' || this.state.pageTool !== 'lasso');
+    this.selectAllPen.classList.toggle('hidden', mode !== 'canvas' || this.state.focusTool !== 'lasso');
+    this.selectAllPage.disabled = this.selectAllPen.disabled = !hasStrokes;
     this.paste.classList.toggle('hidden', !canPaste || mode !== 'page');
     this.pasteItems.classList.toggle('hidden', !canPaste || mode !== 'canvas');
     this.pasteWord.classList.toggle('hidden', !canPaste || mode !== 'text');

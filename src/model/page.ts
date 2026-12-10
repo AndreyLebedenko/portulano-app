@@ -3,12 +3,12 @@
 // step 5 and not modelled.
 
 import { decodeInk } from '../ink/codec';
-import type { Stroke } from '../ink/stroke';
+import { strokeBBox, type Stroke } from '../ink/stroke';
 import type { Rect } from '../view/camera';
-import { AnnotationLayer } from './annotations';
+import { ANNOTATIONS_KEY, AnnotationLayer, bboxToRect } from './annotations';
 import { CanvasObject } from './canvasObject';
 import { flowKey } from './flowFormat';
-import { BLOCK_SIZE, MAX_PAGE_SIDE, canPlace, pageBoundsOf } from './growth';
+import { BLOCK_SIZE, MAX_PAGE_SIDE, canPlace, pageBoundsOf, unionRects } from './growth';
 import { newId } from './ids';
 import { reviveObject, type ReviveEnv } from './objectKinds';
 import { OBJECT_KINDS, type ObjectRecord } from './pageObject';
@@ -20,8 +20,7 @@ export type Block = CanvasObject | TextObject;
 
 export const SCHEMA_VERSION = 1;
 export const ANNOTATIONS_REF = 'annotations.ink';
-/** Key of the annotation layer's .ink among a page's content entries. */
-export const ANNOTATIONS_KEY = 'annotations';
+export { ANNOTATIONS_KEY };
 
 /** Region (version 1.0 reserve, Р-6.12): always empty in MVP. */
 export type Region = never;
@@ -205,6 +204,12 @@ export class Page {
   /** Would content occupying `r` keep the page within the ceiling? */
   canPlace(r: Rect): boolean {
     return canPlace(this.contentRects(), r, this.blockSize, MAX_PAGE_SIDE);
+  }
+
+  /** Would the page stay within the ceiling with these strokes as its annotations (instead of the present ones)? */
+  canAnnotate(strokes: readonly Stroke[]): boolean {
+    const ink = unionRects(strokes.map((s) => bboxToRect(strokeBBox(s))));
+    return !ink || canPlace(this.live.map((o) => o.bounds), ink, this.blockSize, MAX_PAGE_SIDE);
   }
 
   /** Topmost live object under a page point. */

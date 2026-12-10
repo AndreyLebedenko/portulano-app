@@ -1,11 +1,14 @@
 // Copy, cut, duplicate and paste of blocks (step 10.1, Р-10.1, М-31), of the items of a canvas (step 10.2: the
-// strokes selected with the lasso) and of the words of a text block (step 10.3): the commands of the selection
-// panels, the "Вставить" button of the page panel (blocks), of the pen panel in canvas focus (items) and of the
-// text panel in text focus (words), and the keys of an external keyboard.
+// strokes selected with the lasso; step 10.4, Р-10.2: of the annotation strokes of the page too) and of the words
+// of a text block (step 10.3): the commands of the selection panels, the "Вставить" button of the page panel
+// (blocks and items), of the pen panel in canvas focus (items) and of the text panel in text focus (words), and
+// the keys of an external keyboard.
 // The logic is here and not in app.ts; everything the app knows (the page, the selection, the camera, the
 // history, the toasts) comes through ClipboardHost, so the controller is tested without a DOM.
 // There is one clipboard (the last record): copying items replaces a block in it and the other way round.
-// Outside focus the commands are those of blocks, in canvas focus those of items, in text focus those of words.
+// Outside focus the commands are those of blocks, or of items while the lasso of the page has a selection; in
+// canvas focus those of items, in text focus those of words. "Вставить" outside focus pastes what the clipboard
+// holds: blocks, or items into the annotation layer.
 //
 //  - Копировать: the selected block goes into the application clipboard (kept in IndexedDB) and, as a
 //    PNG, into the system clipboard (systemClipboard.ts).
@@ -19,8 +22,12 @@
 //    ONE step of the history of the canvas; "Вставить" always goes to the centre of the visible inner area at
 //    the current depth; "Дублировать" ITEMS_OFFSET_PX (screen px) right and down from the selection when it is
 //    in sight (else the centre); a repeated paste goes along the same diagonal (model/clipboard.ts,
-//    itemsPosition). The pasted items stay
-//    the size they had (local units are not scaled; the step of quantization is theirs). They are selected.
+//    itemsPosition). The pasted items are
+//    selected. In a canvas, "Вставить" shrinks what does not fit the visible inner area (the same factor on both
+//    axes, widths and quantization step as in a resize of the lasso; never enlarges, step 10.4); "Дублировать"
+//    keeps the size, and so does a paste onto the page.
+//  - Items on the page (step 10.4): the same, in page coordinates and the history of the page; the paste goes to
+//    the centre of the visible area of the page. A page that would grow past the ceiling: a toast, nothing changes.
 //  - Words (text focus, the selected word, handwritten or typed): the same four commands. Every command first
 //    ends what is still being written (a typed word in the keyboard field, a pass in the zone) by the rules of
 //    typing (3.5): it is put at the cursor or in place of the selected word (one history step of its own); the
@@ -31,11 +38,17 @@
 //    original, or after the word the clipboard selected (it never replaces the selected word). "Вырезать": copy + the deletion of "Удалить слово" (the cursor stands where the
 //    word was). Each is ONE step of the history of the block. A page that would grow past the ceiling: a toast,
 //    nothing changes.
-//  - Keys: Cmd/Ctrl + C, X, V, D outside focus, in canvas focus and in text focus. In text focus the four
+//  - Keys: Cmd/Ctrl + C, X, V, D outside focus (the lasso selection of the page comes first, else the block), in canvas focus and in text focus. In text focus the four
 //    combinations are always stopped for the browser, also when there is nothing to do (its own paste would type
 //    the text of the system clipboard into the keyboard field, which the app never reads); other keys type as before.
+//    Which keys reach here at all is decided by shortcuts.ts (none while a dialog is open).
+//  - Outside text focus a command that is going to work first ends the pen gesture that conflicts with it (a drag
+//    of the lasso or of a block, the eraser), as undo does: such a gesture keeps what it took at pen-down, and what
+//    was pasted or cut under it would be lost at its next move. An ink stroke still being drawn conflicts with
+//    nothing: it goes on and is saved at pen up, as its own step after the command's.
 
-import { canvasHasGroups, type ItemGroup } from '../model/canvasItems';
+import { AnnotationLayer } from '../model/annotations';
+import { canvasHasGroups, scaleGroups, type ItemGroup } from '../model/canvasItems';
 import type { CanvasObject } from '../model/canvasObject';
 import {
   ITEMS_OFFSET_PX,
@@ -44,6 +57,7 @@ import {
   decodeFlowItems,
   decodeItems,
   entryBounds,
+  fitScale,
   flowItemsEntry,
   itemsPosition,
   pastePosition,
@@ -51,7 +65,7 @@ import {
   rectsIntersect,
   type ClipboardEntry,
 } from '../model/clipboard';
-import { pasteBlocks, pasteCanvasItems, pasteFlowItems } from '../model/edits';
+import { pasteAnnotationItems, pasteBlocks, pasteCanvasItems, pasteFlowItems } from '../model/edits';
 import type { Command } from '../model/history';
 import type { Block, Page } from '../model/page';
 import type { FlowItem } from '../model/textFlow';
@@ -69,6 +83,8 @@ export interface ClipboardHost {
   selected(): Block | null;
   /** The visible area of the page between the panels, page units. */
   view(): Rect;
+  /** Ends the pen gesture that conflicts with a command (a lasso drag becomes its own step); an ink stroke goes on (penTools.gestureAfterCommand). */
+  finishPen(): void;
   /** Deletes the selected block as ONE history step (what "Удалить" does). */
   deleteSelected(): void;
   /** Records an applied edit as one undo step of the page (or of the canvas `scope`) and saves it. */
@@ -77,14 +93,17 @@ export interface ClipboardHost {
   showPasted(objs: readonly Block[]): void;
   /** The canvas in focus; null outside canvas focus. */
   canvas(): CanvasObject | null;
-  /** What the lasso selected in the canvas in focus (the groups in the order of the canvas); null when nothing. */
-  itemSelection(): { obj: CanvasObject; groups: ItemGroup[] } | null;
-  /** The visible inner area of the canvas in its local coordinates at the current depth, and the scale (screen px per local unit). */
-  canvasView(): { view: Rect; scale: number };
+  /** What the lasso selected in the canvas in focus, or outside focus in the annotations of the page (the groups in their order); null when nothing. */
+  itemSelection(): { obj: { readonly id: string }; groups: ItemGroup[] } | null;
+  /**
+   * Where items are looked at and pasted, in its own coordinates: the visible inner area of the canvas in focus at
+   * the current depth, or outside focus the visible area of the page; and the scale (screen px per unit).
+   */
+  sheetView(): { view: Rect; scale: number };
   /** Deletes the lasso selection as ONE history step (what "Удалить" of the lasso does). */
   deleteItems(): void;
-  /** Pasted items are in the canvas: the lasso tool is on, they are selected, the screen is redrawn. */
-  showPastedItems(canvas: CanvasObject, groups: readonly ItemGroup[]): void;
+  /** Pasted items are in the canvas or in the annotations: the lasso tool is on, they are selected, the screen is redrawn. */
+  showPastedItems(sheet: CanvasObject | AnnotationLayer, groups: readonly ItemGroup[]): void;
   /** Text focus: the block in focus, the selected word (index of the flow) and the gap of the cursor; null outside text focus. */
   text(): { obj: TextObject; selected: number | null; selectedByBuffer: boolean; cursor: number } | null;
   /** Text focus: ends the pass in the zone and the word being typed (they are put into the flow, one step each), see the file header. */
@@ -137,9 +156,9 @@ export function commandOfKey(e: Pick<KeyLike, 'key' | 'metaKey' | 'ctrlKey' | 'a
   return KEYS[e.key.toLowerCase()] ?? null;
 }
 
-/** Is the "Вставить" button shown: a block in the clipboard and the page outside focus, canvas items and a canvas in focus, or words and a text block in focus. */
+/** Is the "Вставить" button shown: a block in the clipboard and the page outside focus, canvas items and a canvas in focus or the page, or words and a text block in focus. */
 export function pasteAvailable(entry: ClipboardEntry | null, focus: 'page' | 'canvas' | 'text'): boolean {
-  return (entry?.kind === 'blocks' && focus === 'page') || (entry?.kind === 'canvas-items' && focus === 'canvas') || (entry?.kind === 'flow-items' && focus === 'text');
+  return (entry?.kind === 'blocks' && focus === 'page') || (entry?.kind === 'canvas-items' && focus !== 'text') || (entry?.kind === 'flow-items' && focus === 'text');
 }
 
 /** What the entry holds, for the diagnostics line. */
@@ -156,7 +175,8 @@ function refusedText(items: readonly FlowItem[]): string {
   return first?.type === 'text' ? `Слово «${first.text}» не вставлено` : 'Слово не вставлено';
 }
 
-function isField(target: KeyLike['target']): boolean {
+/** Is the key pressed in a field of a form (a dialog), which keeps its own keys? */
+export function isField(target: KeyLike['target']): boolean {
   const t = target as { tagName?: string; isContentEditable?: boolean } | null | undefined;
   return !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable === true);
 }
@@ -199,33 +219,49 @@ export class ClipboardController {
    * both clipboards. False when nothing is selected. Call from the tap itself (the system write needs the gesture).
    */
   copy(): boolean {
+    if (this.host.focusKind() === 'text') return this.copyWord();
+    if (!this.hasSelection()) return false;
+    this.host.finishPen();
+    return this.onItems() ? this.copyItems() : this.copyBlock();
+  }
+
+  /** Outside text focus: is there something to copy (lasso items, or outside focus a block)? */
+  private hasSelection(): boolean {
+    return this.onItems() ? this.host.itemSelection() !== null : this.host.focusKind() === 'page' && this.host.selected() !== null;
+  }
+
+  /** Do the commands work on lasso items now: in canvas focus, and outside focus while the lasso of the page has a selection. */
+  private onItems(): boolean {
     const focus = this.host.focusKind();
-    return focus === 'canvas' ? this.copyItems() : focus === 'text' ? this.copyWord() : this.copyBlock();
+    return focus === 'canvas' || (focus === 'page' && this.host.itemSelection() !== null);
   }
 
   /** Copy, then delete what was copied: one history step. */
   cut(): void {
+    const items = this.onItems();
     if (!this.copy()) return;
     const focus = this.host.focusKind();
-    if (focus === 'canvas') this.host.deleteItems();
+    if (items) this.host.deleteItems();
     else if (focus === 'text') this.host.deleteWord();
     else this.host.deleteSelected();
   }
 
   /** Copy, then paste (next to the original when it is in sight, else at the centre; a word right after the original): one history step. */
   duplicate(): void {
+    const items = this.onItems();
     if (!this.copy()) return;
     const focus = this.host.focusKind();
-    if (focus === 'canvas') this.pasteItemsEntry(true);
+    if (items) this.pasteItemsEntry(true);
     else if (focus === 'text') this.pasteWordsEntry(true);
     else this.pasteEntry(true);
   }
 
-  /** Pastes the clipboard: blocks outside focus, canvas items in canvas focus, words in text focus (nothing otherwise). */
+  /** Pastes the clipboard: blocks outside focus, canvas items in canvas focus or outside it, words in text focus (nothing otherwise). */
   paste(): void {
     if (!this.canPaste) return;
     const focus = this.host.focusKind();
-    if (focus === 'canvas') this.pasteItemsEntry(false);
+    if (focus !== 'text') this.host.finishPen(); // before the place and the copies already there are looked at
+    if (this._entry?.kind === 'canvas-items') this.pasteItemsEntry(false);
     else if (focus === 'text') {
       this.host.settleText(); // what is still being written lands first: the entry goes after it (or in place of the word it replaces)
       this.pasteWordsEntry(false);
@@ -246,7 +282,7 @@ export class ClipboardController {
     if (isField(e.target)) return false;
     const c = commandOfKey(e);
     if (!c) return false;
-    const has = c === 'paste' ? this.canPaste : focus === 'canvas' ? this.host.itemSelection() !== null : this.host.selected() !== null;
+    const has = c === 'paste' ? this.canPaste : this.hasSelection();
     if (!has) return false;
     e.preventDefault();
     this[c]();
@@ -289,7 +325,7 @@ export class ClipboardController {
     if (!e) return false;
     this.remember(e);
     const picture = this.env.itemsPicture ?? itemsPng;
-    const scale = this.host.canvasView().scale;
+    const scale = this.host.sheetView().scale;
     this.toSystem(() => picture(sel.groups, scale));
     return true;
   }
@@ -347,26 +383,32 @@ export class ClipboardController {
   }
 
   /**
-   * Pastes the items into the canvas in focus. The place is local to the canvas at the depth the author is at: the
-   * centre of what is visible; for `duplicate` (the copy was just made from the selection, whose frame is
-   * `e.from`) a screen-sized step from the selection when its frame is in sight.
+   * Pastes the items into the canvas in focus, or outside focus into the annotations of the page. The place is in
+   * the coordinates of that sheet (in a canvas, at the depth the author is at): the centre of what is visible; for
+   * `duplicate` (the copy was just made from the selection, whose frame is `e.from`) a screen-sized step from the
+   * selection when its frame is in sight. A paste into a canvas is shrunk to fit what is visible there (never
+   * enlarged); the page and "Дублировать" keep the size.
    */
   private pasteItemsEntry(duplicate: boolean): void {
     const e = this._entry;
-    const canvas = this.host.canvas();
-    if (e?.kind !== 'canvas-items' || !canvas) return;
-    if (canvas.broken) return this.host.toast('Блок не прочитался и открыт только для просмотра');
-    const relative = decodeItems(e);
-    if (!relative) return;
-    const { view, scale } = this.host.canvasView();
+    const page = this.host.page();
+    const onPage = this.host.focusKind() === 'page';
+    const sheet = onPage ? page?.annotations : this.host.canvas();
+    if (e?.kind !== 'canvas-items' || !page || !sheet) return;
+    if (sheet.broken) return this.host.toast(onPage ? 'Аннотации не прочитались и открыты только для просмотра' : 'Блок не прочитался и открыт только для просмотра');
+    const decoded = decodeItems(e);
+    if (!decoded) return;
+    const { view, scale } = this.host.sheetView();
+    const k = onPage || duplicate ? 1 : fitScale(e.from, view);
+    const relative = scaleGroups(decoded, k);
     const corner: Vec = { x: e.from.x, y: e.from.y };
-    const holds = (p: Vec) => canvasHasGroups(canvas, placeItems(relative, p)); // a copy already lies there: the next step
+    const holds = (p: Vec) => canvasHasGroups(sheet, placeItems(relative, p)); // a copy already lies there: the next step
     const anchor = duplicate && rectsIntersect(e.from, view) ? corner : null;
-    const at = itemsPosition(e.from, view, anchor, ITEMS_OFFSET_PX / scale, holds);
-    const res = pasteCanvasItems(canvas, e, at);
-    if (!res) return this.host.toast('Не удалось вставить');
-    this.host.record(res.cmd, canvas);
-    this.host.showPastedItems(canvas, res.groups);
+    const at = itemsPosition({ w: e.from.w * k, h: e.from.h * k }, view, anchor, ITEMS_OFFSET_PX / scale, holds);
+    const res = sheet instanceof AnnotationLayer ? pasteAnnotationItems(page, e, at) : pasteCanvasItems(sheet, e, at, k);
+    if (!res) return this.host.toast(onPage ? `Здесь нельзя: страница не больше ${this.host.ceilingText}` : 'Не удалось вставить');
+    this.host.record(res.cmd, sheet instanceof AnnotationLayer ? undefined : sheet);
+    this.host.showPastedItems(sheet, res.groups);
   }
 
   /**

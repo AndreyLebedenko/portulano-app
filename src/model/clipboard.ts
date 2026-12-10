@@ -62,7 +62,7 @@ export interface ItemsBlob {
 export interface CanvasItemsEntry {
   version: number;
   kind: 'canvas-items';
-  /** `ids` holds the id of the source canvas. */
+  /** `ids` holds the id of the source canvas, or of the annotation layer (strokes copied on the page, step 10.4). */
   source: ClipboardSource;
   copiedAt: number;
   from: Rect;
@@ -363,6 +363,15 @@ export const rectsIntersect = (a: Rect, b: Rect): boolean => a.x < b.x + b.w && 
  * depth of the canvas (in local units it is this divided by the scale of the camera).
  */
 export const ITEMS_OFFSET_PX = 24;
+
+/**
+ * The factor a paste into a canvas is shrunk by (step 10.4, Р-10.2): 1 when content of `size` fits `view`, else the
+ * largest factor at which it does, the same on both axes. Never above 1: a paste does not enlarge.
+ */
+export function fitScale(size: { w: number; h: number }, view: { w: number; h: number }): number {
+  const k = Math.min(1, view.w / size.w, view.h / size.h);
+  return k > 0 ? k : 1; // an empty view or size gives nothing to fit into
+}
 
 /**
  * Where the top-left corner of the frame of pasted items goes, local coordinates: the centre of `view` (the

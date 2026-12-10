@@ -36,6 +36,8 @@ export interface PenHost {
 }
 
 export interface PenGesture {
+  /** A command of the clipboard leaves it going: it keeps nothing from pen-down that a command could change. */
+  readonly outlivesCommands?: boolean;
   move(points: InputPoint[], predicted: InputPoint[]): void;
   up(): void;
   /** Interrupted (focus change, page switch, undo): what was already applied is kept and recorded. */
@@ -46,6 +48,17 @@ export interface PenGesture {
 
 /** A pen-down that was used up (new canvas, refused stroke): ignore until pen up. */
 export const CONSUMED: PenGesture = { move() {}, up() {}, cancel() {}, drawActive() {} };
+
+/**
+ * A command of the clipboard that is about to work (clipboardController.ts) ends the gesture of the pen that
+ * conflicts with it, as undo does (a lasso drag or the eraser records its step, a block drag is dropped). An
+ * unfinished ink stroke goes on. Returns the gesture the pen still has.
+ */
+export function gestureAfterCommand(g: PenGesture | null): PenGesture | null {
+  if (!g || g.outlivesCommands) return g;
+  g.cancel();
+  return null;
+}
 
 export type InkTarget = CanvasObject | 'annotations';
 
@@ -64,6 +77,8 @@ export function toLocal(cam: Camera, p: InputPoint): InkPoint {
 }
 
 export class InkGesture implements PenGesture {
+  /** The stroke is added to what the layer holds at pen up, whatever was pasted or cut meanwhile. */
+  readonly outlivesCommands = true;
   private readonly stroke: ActiveStroke;
   private readonly simulate: boolean;
 

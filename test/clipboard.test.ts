@@ -324,9 +324,10 @@ const noCanvas = {
   isTypingField: () => false,
   canvas: () => null,
   itemSelection: () => null,
-  canvasView: () => ({ view: { x: 0, y: 0, w: 1, h: 1 }, scale: 1 }),
+  sheetView: () => ({ view: { x: 0, y: 0, w: 1, h: 1 }, scale: 1 }),
   deleteItems: () => {},
   showPastedItems: () => {},
+  finishPen: () => {},
 };
 
 const fakeEl = () => ({ appendChild() {}, classList: { toggle() {} }, style: {}, offsetWidth: 0, offsetHeight: 0 }) as unknown as HTMLElement;

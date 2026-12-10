@@ -11,7 +11,12 @@ export function bboxToRect(b: BBox): Rect {
   return { x: b.minX, y: b.minY, w: b.maxX - b.minX, h: b.maxY - b.minY };
 }
 
+/** Key of the annotation layer's .ink among a page's content entries; the target of its history steps and saving. */
+export const ANNOTATIONS_KEY = 'annotations';
+
 export class AnnotationLayer {
+  /** Like a block's id: what the history, saving and the clipboard call the layer. */
+  readonly id = ANNOTATIONS_KEY;
   private _strokes: readonly Stroke[];
   private bboxRect: Rect | null | undefined;
   readonly outlines = new OutlineCache();
