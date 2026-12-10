@@ -10,7 +10,6 @@ import { LassoTool } from '../src/app/lassoTool';
 import { EraseGesture, InkGesture, gestureAfterCommand, type PenGesture, type PenHost } from '../src/app/penTools';
 import { SelectTool, type SelectHost } from '../src/app/selectTool';
 import { selectAllKey, shortcutKey, type ShortcutHost } from '../src/app/shortcuts';
-import { Toolbars, initialTools } from '../src/app/toolbars';
 import { encodeInk } from '../src/ink/codec';
 import { strokesBBox } from '../src/ink/lasso';
 import { scaleStroke, type Stroke } from '../src/ink/stroke';
@@ -26,6 +25,7 @@ import { MIN_BLOCK_H, MIN_BLOCK_W } from '../src/model/placement';
 import { toScreen, type Camera, type Rect, type Vec } from '../src/view/camera';
 import { LASSO_PAD_PX } from '../src/view/lassoFrame';
 import { localArea } from '../src/view/layout';
+import { by, panelsRig, shown, titles } from './helpers/fakePanels';
 import { memoryMeta } from './helpers/fakeShow';
 
 beforeEach(() => vi.stubGlobal('document', { createElement: () => ({ addEventListener() {}, textContent: '' }) }));
@@ -927,104 +927,42 @@ describe('the keys while a dialog or a menu is open', () => {
 });
 
 describe('the panels', () => {
-  interface Node {
-    className: string;
-    innerHTML: string;
-    textContent: string;
-    disabled: boolean;
-    children: Node[];
-    classList: { add(c: string): void; toggle(c: string, f?: boolean): void; contains(c: string): boolean };
-    setAttribute(): void;
-    addEventListener(type: string, f: () => void): void;
-    click(): void;
-    appendChild(c: Node): Node;
-    getBoundingClientRect(): { height: number; top: number };
-  }
-
-  function fakeNode(): Node {
-    const cls = new Set<string>();
-    let click: (() => void) | undefined;
-    const node: Node = {
-      className: '',
-      innerHTML: '',
-      textContent: '',
-      disabled: false,
-      children: [],
-      classList: {
-        add: (c: string) => void cls.add(c),
-        toggle: (c: string, f?: boolean) => void ((f ?? !cls.has(c)) ? cls.add(c) : cls.delete(c)),
-        contains: (c: string) => cls.has(c),
-      },
-      setAttribute() {},
-      addEventListener: (type: string, f: () => void) => void (type === 'click' && (click = f)),
-      click: () => click?.(),
-      appendChild(c) {
-        node.children.push(c);
-        return c;
-      },
-      getBoundingClientRect: () => ({ height: 0, top: 0 }),
-    };
-    return node;
-  }
-
-  function bars() {
-    vi.stubGlobal('document', { createElement: () => fakeNode() });
-    const [pen, page, text] = [fakeNode(), fakeNode(), fakeNode()];
-    const calls: string[] = [];
-    const nothing = () => {};
-    const tools = initialTools();
-    const t = new Toolbars(tools, pen as never, page as never, text as never, () => {}, {
-      undo: nothing,
-      redo: nothing,
-      deleteWord: nothing,
-      copy: nothing,
-      cut: nothing,
-      duplicate: nothing,
-      keyboard: nothing,
-      selectAll: () => void calls.push('all'),
-      paste: nothing,
-    });
-    const by = (bar: Node, label: string) => bar.children.find((c) => c.textContent === label || c.innerHTML === label)!;
-    return { t, tools, pen, page, text, by, calls };
-  }
-
-  it('"Лассо" stands next to "Быстрое перо" on the page panel and picks the tool', () => {
-    const r = bars();
-    const labels = r.page.children.map((c) => c.innerHTML);
-    expect(labels.indexOf('Лассо')).toBe(labels.indexOf('Быстрое перо') + 1);
-    r.by(r.page, 'Лассо').click();
+  it('"Лассо" stands after "Быстрое перо", its style and "Ластик" on the page panel and picks the tool', () => {
+    const r = panelsRig();
+    expect(titles(r.pagebar)).toEqual(['Быстрое перо', 'Стиль пера', 'Ластик', 'Лассо', 'Выделить всё']);
+    expect(titles(r.penbar)).toEqual(['Перо', 'Стиль пера', 'Ластик', 'Лассо', 'Выделить всё']);
+    by(r.pagebar, 'Лассо').click();
     expect(r.tools.pageTool).toBe('lasso');
   });
 
   it('"Выделить всё": only while the lasso is the tool, off without strokes', () => {
-    const r = bars();
-    const state = (bar: Node) => {
-      const b = r.by(bar, 'Выделить всё');
-      return [!b.classList.contains('hidden'), !b.disabled];
+    const r = panelsRig();
+    const state = (bar: typeof r.pagebar) => {
+      const b = by(bar, 'Выделить всё');
+      return [shown(b), !b.disabled];
     };
-    const update = (mode: 'page' | 'canvas' | 'text', has: boolean) => r.t.update(mode, true, false, false, false, false, false, has);
-    expect(r.by(r.text, 'Выделить всё')).toBeUndefined();
+    const update = (mode: 'page' | 'canvas' | 'text', has: boolean) => r.bars.update(mode, true, false, false, false, false, false, has);
+    expect(by(r.textbar, 'Выделить всё')).toBeUndefined();
     update('page', true); // quick pen
-    expect(state(r.page)[0]).toBe(false);
+    expect(state(r.pagebar)[0]).toBe(false);
     r.tools.pageTool = 'lasso';
     update('page', true);
-    expect(state(r.page)).toEqual([true, true]);
-    expect(state(r.pen)[0]).toBe(false);
+    expect(state(r.pagebar)).toEqual([true, true]);
+    expect(state(r.penbar)[0]).toBe(false);
     update('page', false);
-    expect(state(r.page)).toEqual([true, false]);
+    expect(state(r.pagebar)).toEqual([true, false]);
     update('canvas', true); // the canvas pen
-    expect(state(r.pen)[0]).toBe(false);
-    expect(state(r.page)[0]).toBe(false);
+    expect(state(r.penbar)[0]).toBe(false);
+    expect(state(r.pagebar)[0]).toBe(false);
     r.tools.focusTool = 'lasso';
     update('canvas', true);
-    expect(state(r.pen)).toEqual([true, true]);
+    expect(state(r.penbar)).toEqual([true, true]);
     update('canvas', false);
-    expect(state(r.pen)).toEqual([true, false]);
+    expect(state(r.penbar)).toEqual([true, false]);
     update('text', true);
-    expect([state(r.pen)[0], state(r.page)[0]]).toEqual([false, false]);
-    r.by(r.pen, 'Выделить всё').click();
-    r.by(r.page, 'Выделить всё').click();
-    expect(r.calls).toEqual(['all', 'all']);
+    expect([state(r.penbar)[0], state(r.pagebar)[0]]).toEqual([false, false]);
+    by(r.penbar, 'Выделить всё').click();
+    by(r.pagebar, 'Выделить всё').click();
+    expect(r.calls).toEqual(['selectAll', 'selectAll']);
   });
 });
-

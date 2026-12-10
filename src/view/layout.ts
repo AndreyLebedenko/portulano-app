@@ -1,25 +1,35 @@
-// Screen layout around the panels: framing a block in focus and placing floating
-// panels so that they never go under the (measured) top and bottom bars or off
-// the screen. Pure.
+// Screen layout around the panels: framing a block in focus, placing floating
+// panels so that they never go under the (measured) top and bottom bars, the
+// column at the right edge or off the screen, and placing that column. Pure.
 
 import { clampScale, fitRect, type Camera, type Rect, type ScaleLimits } from './camera';
 
-/** Screen strips taken by fixed UI at the top and bottom, px. */
+/** Screen strips taken by fixed UI at the top, at the bottom and at the right (the column of step 11; none when absent), px. */
 export interface Insets {
   top: number;
   bottom: number;
+  right?: number;
 }
 
-/** Page camera that fits `rect` into the screen between the insets, filling `fill` of that area. */
+/** Screen width left of the column at the right edge. */
+const freeWidth = (W: number, insets: Insets) => Math.max(1, W - (insets.right ?? 0));
+
+/** Page camera that fits `rect` into the screen inside the insets, filling `fill` of that area. */
 export function focusFrame(rect: Rect, W: number, H: number, insets: Insets, fill: number, lim: ScaleLimits): Camera {
   const free = Math.max(1, H - insets.top - insets.bottom);
-  const cam = fitRect(rect, W, free, fill, lim);
+  const cam = fitRect(rect, freeWidth(W, insets), free, fill, lim);
   return { ...cam, y: cam.y + insets.top };
 }
 
-/** Work area of focus mode: the whole screen between the top and bottom bars. */
+/** Work area of focus mode: the whole screen between the top and bottom bars (the column floats over it). */
 export function workArea(W: number, H: number, insets: Insets): Rect {
   return { x: 0, y: insets.top, w: W, h: Math.max(0, H - insets.top - insets.bottom) };
+}
+
+/** The part of the work area the column does not cover: where pasted content goes and the lasso keeps its handles. */
+export function freeArea(W: number, H: number, insets: Insets): Rect {
+  const a = workArea(W, H, insets);
+  return { ...a, w: Math.max(0, a.w - (insets.right ?? 0)) };
 }
 
 /**
@@ -73,13 +83,14 @@ function topRange(rect: Rect, scale: number, H: number, insets: Insets, zone: nu
 
 /**
  * Page camera of text focus: the block framed by WIDTH (centred, TEXT_FOCUS_FILL of
- * the screen width), its top under the top bar; a block taller than the free area
- * above the zone is shown at its end (where the next word goes).
+ * the screen width left of the column), its top under the top bar; a block taller than
+ * the free area above the zone is shown at its end (where the next word goes).
  */
 export function textFocusFrame(rect: Rect, W: number, H: number, insets: Insets, lim: ScaleLimits, zone = ZONE_H): Camera {
-  const scale = clampScale(Math.min((W * TEXT_FOCUS_FILL) / Math.max(1, rect.w), TEXT_FOCUS_MAX_SCALE), lim);
+  const width = freeWidth(W, insets);
+  const scale = clampScale(Math.min((width * TEXT_FOCUS_FILL) / Math.max(1, rect.w), TEXT_FOCUS_MAX_SCALE), lim);
   const [lo] = topRange(rect, scale, H, insets, zone);
-  return { x: (W - rect.w * scale) / 2 - rect.x * scale, y: lo - rect.y * scale, scale };
+  return { x: (width - rect.w * scale) / 2 - rect.x * scale, y: lo - rect.y * scale, scale };
 }
 
 /**
@@ -107,7 +118,7 @@ export const PANEL_MARGIN = 8;
 /**
  * Position (left, top) of a floating panel of size `w` × `h` next to the screen
  * rectangle `target`: above it; below it when there is no room above; otherwise at
- * the top of the free area. Always clamped into the visible area between the
+ * the top of the free area. Always clamped into the visible area inside the
  * insets (when the panel is taller than that area, its top stays below the top inset).
  */
 export function placePanel(target: Rect, w: number, h: number, W: number, H: number, insets: Insets): { left: number; top: number } {
@@ -117,6 +128,38 @@ export function placePanel(target: Rect, w: number, h: number, W: number, H: num
   if (top < minTop) top = target.y + target.h + PANEL_GAP;
   if (top > maxTop) top = minTop;
   top = Math.max(minTop, Math.min(top, maxTop));
-  const left = Math.max(PANEL_MARGIN, Math.min(target.x + target.w / 2 - w / 2, W - w - PANEL_MARGIN));
+  const left = Math.max(PANEL_MARGIN, Math.min(target.x + target.w / 2 - w / 2, W - (insets.right ?? 0) - w - PANEL_MARGIN));
   return { left, top };
+}
+
+// ---------- the column of buttons at the right edge (step 11, Р-5.6) ----------
+
+/** Side of a button of the column, the gap between buttons and the padding around them, px (style.css). */
+export const COLUMN_BUTTON = 44;
+export const COLUMN_GAP = 4;
+export const COLUMN_PAD = 4;
+/** Places of the column: "Меню", "Выбор" / "Выйти из фокуса", "Отменить", "Повторить", "Вставить", "Показать". */
+export const COLUMN_SLOTS = 6;
+
+export function columnSize(columns: number): { w: number; h: number } {
+  const span = (n: number) => n * COLUMN_BUTTON + (n - 1) * COLUMN_GAP + 2 * COLUMN_PAD;
+  return { w: span(columns), h: span(Math.ceil(COLUMN_SLOTS / columns)) };
+}
+
+export interface ColumnPlace {
+  top: number;
+  columns: number;
+}
+
+/**
+ * Where the column goes on a screen `H` high: in the middle of the screen, moved only as much as
+ * needed to stay below `ceiling` (the minimap) and `floor` px above the bottom (the input zone of
+ * text focus with its panel, and the on-screen keyboard). Where one column does not fit between the
+ * two, the buttons stand in 2, 3 or 6 columns.
+ */
+export function placeColumn(H: number, ceiling: number, floor: number): ColumnPlace {
+  const free = H - floor - ceiling;
+  const columns = [1, 2, 3].find((n) => columnSize(n).h <= free) ?? COLUMN_SLOTS;
+  const h = columnSize(columns).h;
+  return { columns, top: Math.round(Math.max(ceiling, Math.min((H - h) / 2, H - floor - h))) };
 }

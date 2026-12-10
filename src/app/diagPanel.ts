@@ -1,5 +1,5 @@
-// The diagnostics panel (⚙): its text, refreshed while it is open, the
-// "Проверить сохранение" check (К-4) and "Очистить данные".
+// The diagnostics panel ("Меню" → "Диагностика", closed by its own button): its text, refreshed while it is
+// open, the "Проверить сохранение" check (К-4) and "Очистить данные".
 
 import { checkRoundTrip } from '../ink/codec';
 import type { Block, Page } from '../model/page';
@@ -111,13 +111,19 @@ export class DiagPanel {
   private last = 0;
 
   constructor(private readonly host: DiagHost) {
-    el('diag-toggle').addEventListener('click', () => {
-      this.visible = !this.visible;
-      el('diag').classList.toggle('hidden', !this.visible);
-      if (this.visible) this.render(performance.now());
-    });
+    el('diag-close').addEventListener('click', () => this.setVisible(false));
     el('check-save').addEventListener('click', () => (el('check-result').textContent = checkSaveText(host.checkTarget())));
     el('clear-data').addEventListener('click', () => void this.clearData());
+  }
+
+  open(): void {
+    this.setVisible(true);
+  }
+
+  private setVisible(v: boolean): void {
+    this.visible = v;
+    el('diag').classList.toggle('hidden', !v);
+    if (v) this.render(performance.now());
   }
 
   /** Each frame: refreshes the text while the panel is open. */

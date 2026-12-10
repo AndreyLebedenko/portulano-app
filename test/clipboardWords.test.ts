@@ -12,7 +12,7 @@ import type { SnapshotCanvas } from '../src/app/snapshot';
 import { MetaKey } from '../src/app/storage';
 import { ITEMS_PNG_MARGIN, itemsPngSize, wordsPlainText, wordsPng } from '../src/app/systemClipboard';
 import { TextFocus } from '../src/app/textFocus';
-import { Toolbars, initialTools } from '../src/app/toolbars';
+import { by, panelsRig, shown, titles } from './helpers/fakePanels';
 import { FIELD_SENTINEL, FieldMirror } from '../src/app/typingField';
 import { decodeInk, encodeInk } from '../src/ink/codec';
 import type { Stroke } from '../src/ink/stroke';
@@ -826,68 +826,25 @@ describe('the "Вставить" button and the panels', () => {
     expect(tags(r.t)).toEqual([1, 2, 3, 4, 5]);
   });
 
-  /** A fake of the DOM good enough for the panels. */
-  function fakeNode() {
-    const cls = new Set<string>();
-    const node = {
-      className: '',
-      innerHTML: '',
-      textContent: '',
-      disabled: false,
-      children: [] as unknown[],
-      classList: {
-        add: (c: string) => void cls.add(c),
-        toggle: (c: string, f?: boolean) => void ((f ?? !cls.has(c)) ? cls.add(c) : cls.delete(c)),
-        contains: (c: string) => cls.has(c),
-      },
-      setAttribute() {},
-      addEventListener(_t: string, f: () => void) {
-        (node as { onclick?: () => void }).onclick = f;
-      },
-      appendChild(c: unknown) {
-        node.children.push(c);
-        return c;
-      },
-      getBoundingClientRect: () => ({ height: 0, top: 0 }),
-    };
-    return node;
-  }
-  type Node = ReturnType<typeof fakeNode>;
-
   it('the text panel has "Копировать", "Вырезать", "Дублировать" next to "Удалить слово", on while a word is selected; its "Вставить" is shown in text mode only', () => {
-    vi.stubGlobal('document', { createElement: () => fakeNode() });
-    const [pen, page, text] = [fakeNode(), fakeNode(), fakeNode()];
-    const calls: string[] = [];
-    const act = (n: string) => () => void calls.push(n);
-    const bars = new Toolbars(initialTools(), pen as never, page as never, text as never, () => {}, {
-      undo: act('undo'),
-      redo: act('redo'),
-      deleteWord: act('delete'),
-      copy: act('copy'),
-      cut: act('cut'),
-      duplicate: act('duplicate'),
-      keyboard: act('keyboard'),
-      selectAll: act('selectAll'),
-      paste: act('paste'),
-    });
-    const kids = text.children as (Node & { onclick?: () => void })[];
-    const by = (label: string) => kids.find((c) => c.textContent === label)!;
-    expect(kids.map((c) => c.textContent).filter((l) => l)).toEqual(['Пишите в зоне ввода', 'Клавиатура', 'Копировать', 'Вырезать', 'Дублировать', 'Удалить слово', 'Вставить', 'Отменить', 'Повторить']);
-    bars.update('text', true, false, false, false, false, false);
-    for (const l of ['Копировать', 'Вырезать', 'Дублировать', 'Удалить слово']) expect(by(l).disabled).toBe(true);
-    expect(by('Вставить').classList.contains('hidden')).toBe(true);
-    bars.update('text', true, false, false, true, false, true);
-    for (const l of ['Копировать', 'Вырезать', 'Дублировать', 'Удалить слово']) expect(by(l).disabled).toBe(false);
-    expect(by('Вставить').classList.contains('hidden')).toBe(false);
-    for (const l of ['Копировать', 'Вырезать', 'Дублировать', 'Вставить']) by(l).onclick!();
-    expect(calls).toEqual(['copy', 'cut', 'duplicate', 'paste']);
-    // the other panels' "Вставить" stay hidden in text mode and this one in the other modes
-    const hidden = (bar: Node) => (bar.children as Node[]).find((c) => c.textContent === 'Вставить')!.classList.contains('hidden');
-    expect([hidden(pen), hidden(page), hidden(text)]).toEqual([true, true, false]);
-    bars.update('canvas', true, false, false, false, false, true);
-    expect([hidden(pen), hidden(page), hidden(text)]).toEqual([false, true, true]);
-    bars.update('page', true, false, false, false, false, true);
-    expect([hidden(pen), hidden(page), hidden(text)]).toEqual([true, false, true]);
+    const r = panelsRig();
+    const word = (l: string) => by(r.textbar, l);
+    expect(titles(r.textbar)).toEqual(['Клавиатура', 'Копировать', 'Вырезать', 'Дублировать', 'Удалить слово', 'Вставить']);
+    r.bars.update('text', true, false, false, false, false, false);
+    for (const l of ['Копировать', 'Вырезать', 'Дублировать', 'Удалить слово']) expect(word(l).disabled).toBe(true);
+    expect(shown(word('Вставить'))).toBe(false);
+    r.bars.update('text', true, false, false, true, false, true);
+    for (const l of ['Копировать', 'Вырезать', 'Дублировать', 'Удалить слово']) expect(word(l).disabled).toBe(false);
+    expect(shown(word('Вставить'))).toBe(true);
+    for (const l of ['Копировать', 'Вырезать', 'Дублировать', 'Вставить']) word(l).click();
+    expect(r.calls).toEqual(['copy', 'cut', 'duplicate', 'paste']);
+    // the "Вставить" of the column stays hidden in text mode and this one in the other modes
+    const paste = () => [shown(by(r.column, 'Вставить')), shown(word('Вставить'))];
+    expect(paste()).toEqual([false, true]);
+    r.bars.update('canvas', true, false, false, false, false, true);
+    expect(paste()).toEqual([true, false]);
+    r.bars.update('page', true, false, false, false, false, true);
+    expect(paste()).toEqual([true, false]);
   });
 });
 

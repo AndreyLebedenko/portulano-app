@@ -23,21 +23,27 @@
       <canvas id="active"></canvas>
     </div>
 
-    <button id="show" class="hidden" title="Снять то, что видно на экране, без интерфейса">Показать</button>
     <button id="show-info" class="hidden" title="Показ: ссылка, QR-код, завершить"></button>
     <nav id="crumbs" class="hidden"></nav>
-    <button id="exit" class="hidden">Выйти из фокуса</button>
     <div id="penbar" class="hidden"></div>
     <div id="pagebar" class="hidden"></div>
     <div id="textbar" class="hidden"></div>
     <div id="selbar" class="hidden"></div>
     <div id="lassobar" class="hidden"></div>
+    <div id="stylebar" class="hidden"></div>
+    <!-- The column at the right edge (step 11): its buttons are made by toolbars.ts, "Показать" goes to its end. -->
+    <div id="column">
+      <button id="show" class="icon keep-slot hidden" title="Показать" aria-label="Показать"></button>
+    </div>
     <canvas id="minimap" class="hidden"></canvas>
     <div id="hint">Загрузка…</div>
     <div id="toast" class="hidden"></div>
 
-    <button id="diag-toggle" title="Диагностика">⚙</button>
+    <div id="menu-backdrop" class="overlay-backdrop hidden"></div>
+    <div id="menu" class="tool-menu hidden"></div>
+
     <div id="diag" class="hidden">
+      <button id="diag-close" class="icon" title="Закрыть диагностику" aria-label="Закрыть диагностику">×</button>
       <pre id="diag-text"></pre>
       <div class="row">
         <button id="check-save">Проверить сохранение</button>

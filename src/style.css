@@ -37,8 +37,10 @@ body {
 
 /* UI outside #work: no double-tap zoom in a Safari tab. */
 #crumbs,
+#column,
 #show,
-#exit,
+#menu,
+#stylebar,
 #penbar,
 #textbar,
 #pagebar,
@@ -46,7 +48,6 @@ body {
 #lassobar,
 #hint,
 #toast,
-#diag-toggle,
 #diag,
 #install-banner {
   touch-action: manipulation;
@@ -104,18 +105,10 @@ button {
   display: none !important;
 }
 
-/* Top left: the screenshot for the push presentation (step 9.1); the crumbs stand to its right. */
-#show {
-  position: fixed;
-  top: calc(env(safe-area-inset-top) + 10px);
-  left: 12px;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.15);
-}
-
 #crumbs {
   position: fixed;
   top: calc(env(safe-area-inset-top) + 10px);
-  left: 116px;
+  left: 12px;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -136,15 +129,51 @@ button {
   color: #8a93a3;
 }
 
-#exit {
+/* Buttons with a pictogram (step 11, Р-5.6): 44 px squares, nothing around the icon. */
+button.icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+}
+
+button .dot {
+  display: inline-block;
+  flex: none;
+  border-radius: 50%;
+  background: #1d1d1f;
+}
+
+/*
+ * The column at the right edge, in the middle of the screen. Its top and the number of columns are set from
+ * code (view/layout.ts, placeColumn): below the minimap, above the input zone and the on-screen keyboard.
+ */
+#column {
   position: fixed;
-  top: calc(env(safe-area-inset-top) + 10px);
-  right: 12px;
+  right: calc(env(safe-area-inset-right) + 8px);
+  top: 168px;
+  display: grid;
+  grid-template-columns: 44px;
+  gap: 4px;
+  padding: 4px;
+}
+
+#column button {
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.15);
+}
+
+/* "Вставить" and "Показать" keep their places while hidden, so the other buttons do not jump. */
+#column > .keep-slot.hidden {
+  display: inline-flex !important;
+  visibility: hidden;
 }
 
 #penbar,
 #pagebar,
+#stylebar,
 #textbar {
   position: fixed;
   /* --kb: height of the on-screen keyboard (set from code, step 3.5): the text panel stays above it. */
@@ -152,21 +181,41 @@ button {
   left: 50%;
   transform: translateX(-50%);
   display: flex;
-  gap: 6px;
+  gap: 4px;
   background: rgba(255, 255, 255, 0.95);
   border-radius: 14px;
   padding: 6px;
   box-shadow: 0 1px 6px rgba(0, 0, 0, 0.2);
-  /* Stay clear of the ⚙ button on the right; wrap into two rows on narrow screens. */
-  max-width: calc(100vw - 128px);
+  /* Stay clear of the column on the right; wrap into two rows on narrow screens. */
+  width: max-content;
+  max-width: calc(100vw - 2 * var(--column-inset, 68px));
   flex-wrap: wrap;
   justify-content: center;
 }
 
-#textbar .label {
-  align-self: center;
-  padding: 0 8px;
-  color: #5b6474;
+/* The panel of "Стиль пера", above the bottom toolbar (its bottom is set from code). */
+#stylebar {
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
+}
+
+/* The list of "Меню", beside the column at the height of its button (top set from code). */
+.tool-menu {
+  position: fixed;
+  right: var(--column-inset, 68px);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  background: rgba(255, 255, 255, 0.97);
+  border-radius: 12px;
+  box-shadow: 0 2px 14px rgba(0, 0, 0, 0.3);
+  touch-action: manipulation;
+}
+
+.tool-menu .item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 
 button:disabled {
@@ -186,32 +235,28 @@ button:disabled {
   box-shadow: 0 1px 6px rgba(0, 0, 0, 0.25);
 }
 
+#column button.on,
 #penbar button.on,
 #pagebar button.on,
-#textbar button.on {
+#textbar button.on,
+#stylebar button.on,
+.tool-menu button.on {
   border-color: #2f7df6;
   box-shadow: inset 0 0 0 2px #2f7df6;
 }
 
-#penbar .color,
-#pagebar .color {
-  width: 44px;
-  padding: 0;
+#column button.on,
+.tool-menu button.on {
+  color: #2f7df6;
+}
+
+#stylebar .color {
   border: 3px solid #fff;
   box-shadow: 0 0 0 1px #c3cad6;
 }
 
-#penbar .color.on,
-#pagebar .color.on {
+#stylebar .color.on {
   box-shadow: 0 0 0 3px #2f7df6;
-}
-
-#penbar .dot,
-#pagebar .dot {
-  display: inline-block;
-  border-radius: 50%;
-  background: #1d1d1f;
-  vertical-align: middle;
 }
 
 #hint {
@@ -240,27 +285,26 @@ button:disabled {
   white-space: nowrap;
 }
 
-/* Bottom right, so it never covers the minimap (top right). */
-#diag-toggle {
-  position: fixed;
-  bottom: calc(env(safe-area-inset-bottom) + 12px);
-  right: 12px;
-  font-size: 20px;
-  padding: 0;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.15);
-}
-
+/* Beside the column, so that its buttons stay usable. */
 #diag {
   position: fixed;
-  bottom: calc(env(safe-area-inset-bottom) + 66px);
-  right: 12px;
-  width: min(460px, calc(100vw - 24px));
+  bottom: calc(env(safe-area-inset-bottom) + 76px);
+  right: var(--column-inset, 68px);
+  width: min(460px, calc(100vw - var(--column-inset, 68px) - 12px));
   max-height: calc(100vh - 140px);
   overflow: auto;
   background: rgba(255, 255, 255, 0.96);
   border-radius: 12px;
   padding: 10px 12px;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
+}
+
+#diag-close {
+  position: sticky;
+  top: 0;
+  float: right;
+  margin: 0 0 4px 8px;
+  font-size: 22px;
 }
 
 #diag pre {
@@ -305,10 +349,10 @@ button:disabled {
   font-size: 18px;
 }
 
-/* Push presentation (step 9.3): the state of the show under "Показать", its menu, the owner key dialog, the QR screen. */
+/* Push presentation (step 9.3): the state of the show at the top left, its menu beside the column (where "Показать" is), the owner key dialog, the QR screen. */
 #show-info {
   position: fixed;
-  top: calc(env(safe-area-inset-top) + 60px);
+  top: calc(env(safe-area-inset-top) + 68px); /* below the crumbs */
   left: 12px;
   min-height: 36px;
   font-size: 13px;
@@ -337,9 +381,12 @@ button:disabled {
 
 .show-menu {
   position: fixed;
-  top: calc(env(safe-area-inset-top) + 104px);
-  left: 12px;
-  width: min(360px, calc(100vw - 24px));
+  top: calc(50% - var(--kb, 0px) / 2);
+  right: var(--column-inset, 68px);
+  transform: translateY(-50%);
+  max-height: calc(100% - var(--kb, 0px) - 24px);
+  overflow: auto;
+  width: min(360px, calc(100vw - var(--column-inset, 68px) - 12px));
   display: flex;
   flex-direction: column;
   gap: 6px;

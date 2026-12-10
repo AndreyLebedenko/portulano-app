@@ -19,7 +19,7 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text 
 }
 
 export interface ShowUiParts {
-  /** The button beside "Показать" with the state of the show (hidden without a show). */
+  /** The button at the top left with the state of the show (hidden without a show). */
   info: HTMLButtonElement;
   /** "Забыть ключ" in the diagnostics panel. */
   forget: HTMLButtonElement;

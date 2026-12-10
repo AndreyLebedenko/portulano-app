@@ -30,8 +30,8 @@ import {
   type Vec,
 } from '../view/camera';
 import { focusMotion, type Motion } from '../view/focusMotion';
-import { ZONE_H, focusFrame, localArea, revealEnd, scrollText, textFocusFrame, workArea, zoneRect, type Insets } from '../view/layout';
-import { centerOn } from '../view/minimap';
+import { ZONE_H, focusFrame, freeArea, localArea, revealEnd, scrollText, textFocusFrame, workArea, zoneRect, type Insets } from '../view/layout';
+import { MINIMAP_MAX_H, centerOn } from '../view/minimap';
 import { ClipboardController } from './clipboardController';
 import { ClipboardStore } from './clipboardStore';
 import { Diagnostics } from './diagnostics';
@@ -58,15 +58,17 @@ import { Toast, Toolbars, initialTools, renderCrumbs, type PageTool } from './to
 
 const FOCUS_ANIM_MS = 350;
 const CRUMB_ANIM_MS = 300;
-/** Screen space reserved for the top bar (crumbs, exit button); the bottom toolbar is measured. */
+/** Screen space reserved for the top bar (crumbs); the bottom toolbar and the column at the right are measured. */
 const TOP_BAR = 64;
+/** Smallest distance of the column from the top of the screen, px. */
+const COLUMN_TOP = 8;
 const FOCUS_FILL = 0.92;
 /** Preview building gets the rest of this much of each frame (at least MIN_SLICE_MS). */
 const FRAME_WORK_MS = 8;
 const MIN_SLICE_MS = 2;
 const CEILING = `${MAX_PAGE_SIDE.toLocaleString('ru-RU')} × ${MAX_PAGE_SIDE.toLocaleString('ru-RU')}`;
 /** Open dialogs (the key of the relay, the menu of the show, its QR code): their keys are theirs. */
-const DIALOGS = '.key-dialog, .show-menu, .qr-screen';
+const DIALOGS = '.key-dialog, .show-menu, .qr-screen, .tool-menu:not(.hidden)';
 
 interface Anim extends Motion {
   done?: () => void;
@@ -92,8 +94,8 @@ export class App {
   private userSession: PageSession | null = null;
   private busy = false;
   private pageCam: Camera = IDENTITY;
-  /** Screen strips of the top bar and the bottom toolbar (measured). */
-  private bars: Insets = { top: TOP_BAR, bottom: 80 };
+  /** Screen strips of the top bar, the bottom toolbar and the column at the right (measured). */
+  private bars: Insets = { top: TOP_BAR, bottom: 80, right: 0 };
   /** The user moved the page camera; until then a resize re-fits the overview. */
   private camTouched = false;
 
@@ -138,7 +140,7 @@ export class App {
       duplicate: () => this.clipboard.duplicate(),
       toCanvas: () => this.toNewCanvas(),
     },
-    () => workArea(this.W, this.H, this.bars),
+    () => freeArea(this.W, this.H, this.bars),
   );
   private readonly text = new TextFocus(
     this.host,
@@ -150,7 +152,7 @@ export class App {
   private readonly keyboard = new KeyboardController({
     target: this.text,
     layout: (open, height) => this.keyboardLayout(open, height),
-    keepFocus: [$('work'), $('textbar'), $('show'), $('show-info')],
+    keepFocus: [$('work'), $('textbar'), $('column'), $('menu'), $('menu-backdrop'), $('show-info')],
   });
 
   private readonly previews = new PreviewManager();
@@ -205,7 +207,17 @@ export class App {
       this.pageCam = centerOn(this.pageCam, p, this.W, this.H);
       this.mainDirty = true;
     });
-    this.toolbars = new Toolbars(initialTools(), $('penbar'), $('pagebar'), $('textbar'), () => this.toolsChanged(), {
+    const panels = {
+      column: $('column'),
+      show: $('show'),
+      penbar: $('penbar'),
+      pagebar: $('pagebar'),
+      textbar: $('textbar'),
+      stylebar: $('stylebar'),
+      menu: $('menu'),
+      backdrop: $('menu-backdrop'),
+    };
+    this.toolbars = new Toolbars(initialTools(), panels, () => this.toolsChanged(), {
       undo: () => this.undoRedo(false),
       redo: () => this.undoRedo(true),
       deleteWord: () => this.text.deleteSelected(),
@@ -215,6 +227,8 @@ export class App {
       keyboard: () => this.keyboard.toggle(),
       selectAll: () => this.selectAll(),
       paste: () => this.clipboard.paste(),
+      exit: () => this.exitFocus(performance.now()),
+      diagnostics: () => this.diagPanel.open(),
     });
 
     this.resize();
@@ -274,9 +288,17 @@ export class App {
     return this.page ? overviewCamera(this.page, this.W, this.H) : IDENTITY;
   }
 
-  /** After UI changes and resizes: the bottom toolbar may have 1 or 2 rows. */
+  /** After UI changes and resizes: the bottom toolbar may have 1 or 2 rows, the column is put anew. */
   private measureBars(): void {
-    this.bars = { top: TOP_BAR, bottom: this.toolbars.bottomInset(this.H) };
+    // The column stays below the minimap (outside focus) and above the input zone and its panel (text focus).
+    const ceiling = this.focus ? COLUMN_TOP : $('minimap').getBoundingClientRect().top + MINIMAP_MAX_H + COLUMN_TOP;
+    const bottom = this.toolbars.bottomInset(this.H);
+    const floor = this.focus?.kind === 'text' ? bottom + this.zoneH() : 0;
+    const right = this.toolbars.layoutColumn(this.W, this.H, ceiling, floor);
+    this.bars = { top: TOP_BAR, bottom, right };
+    // The panels of style.css keep off the column, and the style panel stands above the bottom toolbar.
+    document.documentElement.style.setProperty('--column-inset', `${right}px`);
+    $('stylebar').style.bottom = `${bottom}px`;
   }
 
   /** Height the input zone takes now: none while the on-screen keyboard is open (the zone is hidden). */
@@ -288,9 +310,11 @@ export class App {
   private keyboardLayout(open: boolean, height: number): void {
     document.documentElement.style.setProperty('--kb', `${open ? height : 0}px`);
     this.text.setZoneHidden(open);
+    const right = this.bars.right;
     this.measureBars();
     const b = this.focus;
     if (b?.kind === 'text') {
+      if (this.bars.right !== right) this.pageCam = this.focusCamera(b); // a low screen: the column took more columns
       this.pageCam = scrollText(this.pageCam, b.bounds, 0, this.H, this.bars, this.zoneH());
       this.text.revealCursor();
     }
@@ -549,6 +573,7 @@ export class App {
   }
 
   private penDown(points: InputPoint[]): void {
+    this.toolbars.closeStyle(); // the pen is on the sheet: the style panel goes, the stroke is drawn
     const first = points[0]!;
     const tools = this.toolbars.state;
     const b = this.focus;
@@ -680,7 +705,7 @@ export class App {
       focusKind: () => app.focus?.kind === 'text' ? 'text' : app.focus ? 'canvas' : 'page',
       selected: () => app.select.selected,
       view: () => {
-        const a = workArea(app.W, app.H, app.bars);
+        const a = freeArea(app.W, app.H, app.bars);
         const p = toWorld(app.pageCam, { x: a.x, y: a.y });
         return { x: p.x, y: p.y, w: a.w / app.pageCam.scale, h: a.h / app.pageCam.scale };
       },
@@ -702,7 +727,7 @@ export class App {
       },
       sheetView: () => {
         const cam = app.focus ? app.canvasCam() : app.pageCam;
-        return { view: localArea(cam, workArea(app.W, app.H, app.bars)), scale: cam.scale };
+        return { view: localArea(cam, freeArea(app.W, app.H, app.bars)), scale: cam.scale };
       },
       deleteItems: () => app.lasso.deleteSelected(),
       showPastedItems: (sheet, groups) => {
@@ -860,7 +885,6 @@ export class App {
   }
 
   private buildUi(): void {
-    $('exit').addEventListener('click', () => this.exitFocus(performance.now()));
     $('test-page').addEventListener('click', () => void this.toggleTestPage());
     this.updateUi();
   }
@@ -892,11 +916,10 @@ export class App {
     const inFocus = this.focus !== null;
     const ready = this.session !== null;
     this.refreshButtons();
+    this.minimap.setVisible(!inFocus && ready); // before the column is put: it stands below the minimap
     this.measureBars();
     this.show.setVisible(ready);
-    $('exit').classList.toggle('hidden', !inFocus);
     $('crumbs').classList.toggle('hidden', !inFocus);
-    this.minimap.setVisible(!inFocus && ready);
     const hint = $('hint');
     hint.classList.toggle('hidden', inFocus || ready);
     hint.textContent = 'Загрузка…';

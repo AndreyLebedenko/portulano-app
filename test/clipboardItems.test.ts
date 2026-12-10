@@ -12,7 +12,7 @@ import type { PenHost } from '../src/app/penTools';
 import type { SnapshotCanvas } from '../src/app/snapshot';
 import { MetaKey } from '../src/app/storage';
 import { BLOCK_PNG_MAX_SIDE, ITEMS_PNG_MARGIN, itemsPng, itemsPngSize } from '../src/app/systemClipboard';
-import { Toolbars, initialTools } from '../src/app/toolbars';
+import { by, panelsRig, shown, titles } from './helpers/fakePanels';
 import { decodeInk } from '../src/ink/codec';
 import { lassoSelect, strokesBBox } from '../src/ink/lasso';
 import type { Stroke } from '../src/ink/stroke';
@@ -690,45 +690,23 @@ describe('the "Вставить" button', () => {
     expect(ctl.canPaste).toBe(false);
   });
 
-  /** A fake of the DOM good enough for the panels. */
-  function fakeNode() {
-    const cls = new Set<string>();
-    const node = {
-      className: '',
-      innerHTML: '',
-      textContent: '',
-      disabled: false,
-      children: [] as unknown[],
-      classList: {
-        add: (c: string) => void cls.add(c),
-        toggle: (c: string, f?: boolean) => void ((f ?? !cls.has(c)) ? cls.add(c) : cls.delete(c)),
-        contains: (c: string) => cls.has(c),
-      },
-      setAttribute() {},
-      addEventListener() {},
-      appendChild(c: unknown) {
-        node.children.push(c);
-        return c;
-      },
-      getBoundingClientRect: () => ({ height: 0, top: 0 }),
-    };
-    return node;
-  }
-
-  it('the panels: the pen panel has its own "Вставить", shown in canvas focus only, the page panel\'s in page mode only', () => {
-    vi.stubGlobal('document', { createElement: () => fakeNode() });
-    const [pen, page, text] = [fakeNode(), fakeNode(), fakeNode()];
-    const bars = new Toolbars(initialTools(), pen as never, page as never, text as never, () => {}, { undo() {}, redo() {}, deleteWord() {}, copy() {}, cut() {}, duplicate() {}, keyboard() {}, selectAll() {}, paste() {} });
-    const pasteOf = (bar: ReturnType<typeof fakeNode>) => (bar.children as ReturnType<typeof fakeNode>[]).find((c) => c.textContent === 'Вставить')!;
-    expect(pasteOf(pen)).toBeDefined();
-    expect(pasteOf(page)).toBeDefined();
-    const hidden = (bar: ReturnType<typeof fakeNode>) => pasteOf(bar).classList.contains('hidden');
-    bars.update('canvas', true, false, false, false, false, true);
-    expect([hidden(pen), hidden(page)]).toEqual([false, true]);
-    bars.update('page', true, false, false, false, false, true);
-    expect([hidden(pen), hidden(page)]).toEqual([true, false]);
-    bars.update('canvas', true, false, false, false, false, false);
-    expect([hidden(pen), hidden(page)]).toEqual([true, true]);
+  it('the panels: one "Вставить" in the column for the page and for canvas focus, none on the bottom panels; in text focus the text panel has it', () => {
+    const r = panelsRig();
+    for (const bar of [r.penbar, r.pagebar]) expect(titles(bar)).not.toContain('Вставить');
+    expect(titles(r.column).filter((t) => t === 'Вставить')).toHaveLength(1);
+    const seen = () => [shown(by(r.column, 'Вставить')), shown(by(r.textbar, 'Вставить'))];
+    for (const mode of ['canvas', 'page'] as const) {
+      r.bars.update(mode, true, false, false, false, false, true);
+      expect(seen()).toEqual([true, false]);
+      r.bars.update(mode, true, false, false, false, false, false);
+      expect(seen()).toEqual([false, false]);
+    }
+    r.bars.update('text', true, false, false, false, false, true);
+    expect(seen()).toEqual([false, true]);
+    r.bars.update('page', false, false, false, false, false, true); // the page is not loaded yet
+    expect(seen()).toEqual([false, false]);
+    by(r.column, 'Вставить').click();
+    expect(r.calls).toEqual(['paste']);
   });
 });
 
