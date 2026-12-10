@@ -11,12 +11,13 @@
 // run (build version, read-only).
 //
 // README.md of the site is the project's one without the parts for developers (the source repository is
-// closed): everything between <!-- private:start --> and <!-- private:end -->.
+// closed): everything between <!-- private:start --> and <!-- private:end -->. The images it shows from
+// docs/images/ are copied to the same paths; nothing else of the source repository is.
 //
 // Safety (after deploy e4a9163 published a new JS with the previous index.html):
 //  - the build is checked first: index.html and sw.js refer only to files of the build;
-//  - README.md: the marks come in pairs, no relative link to a file that is not published, and it is not
-//    precached by the Service Worker;
+//  - README.md: the marks come in pairs, its images are plain image files of docs/images/, no relative link
+//    to a file that is not published, and neither it nor the images are precached by the Service Worker;
 //  - the site clone has core.autocrlf=false (bytes are published exactly) and its index is
 //    rebuilt from scratch (`git rm --cached` + `git add --all`), so no stat cache decides
 //    what changed;
@@ -31,6 +32,8 @@ import { fileURLToPath } from 'node:url';
 
 const DEFAULT_REPO = 'https://github.com/AndreyLebedenko/portulano-site.git';
 const BRANCH = 'main';
+const IMAGES_DIR = 'docs/images/';
+const IMAGE_PATH = /^docs\/images\/(?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.(?:png|jpe?g|gif|webp|svg)$/i;
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const args = process.argv.slice(2);
@@ -101,16 +104,39 @@ function linksOf(markdown) {
   return [...found].map((m) => (m[1] ?? m[2] ?? m[3]).replace(/^<|>$/g, ''));
 }
 
-/** Relative links of the README must lead to published files; anchors and addresses with a scheme are free. */
+/** Relative targets of the README (no query, anchor or leading "./"); anchors and addresses with a scheme are free. */
+function localLinks(markdown) {
+  return linksOf(markdown)
+    .filter((u) => !/^(?:#|\/\/|[a-z][a-z0-9+.-]+:)/i.test(u)) // a scheme has two letters or more: "C:" is a drive
+    .map((u) => u.split(/[?#]/)[0].replace(/^\.\//, ''));
+}
+
+/**
+ * The images the README shows from docs/images/: the only files of the (closed) source repository that go to
+ * the site. A path that is not a plain image name there (no "..", no dot-files), a missing file, or one that is
+ * not the very file named (a symbolic link, another letter case) is an error.
+ */
+function readmeImages(markdown, sourceDir) {
+  const images = [...new Set(localLinks(markdown).filter((u) => u.startsWith(IMAGES_DIR)))];
+  for (const image of images) {
+    if (!IMAGE_PATH.test(image)) throw new Error(`README.md: not an image of ${IMAGES_DIR}: ${image}`);
+    const file = path.join(sourceDir, ...image.split('/'));
+    if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) throw new Error(`README.md: no such image: ${image}`);
+    if (fs.realpathSync.native(file) !== path.join(fs.realpathSync.native(sourceDir), ...image.split('/'))) {
+      throw new Error(`README.md: ${image} is a symbolic link or is spelled in another letter case`);
+    }
+  }
+  return images;
+}
+
+/** Relative links of the README must lead to published files. */
 function checkReadme(siteDir) {
   const published = new Set(listFiles(siteDir));
-  const broken = linksOf(fs.readFileSync(path.join(siteDir, 'README.md'), 'utf8'))
-    .filter((u) => !/^(?:#|\/\/|[a-z][a-z0-9+.-]*:)/i.test(u))
-    .filter((u) => !published.has(u.split(/[?#]/)[0].replace(/^\.\//, '')));
+  const broken = localLinks(fs.readFileSync(path.join(siteDir, 'README.md'), 'utf8')).filter((u) => !published.has(u));
   if (broken.length) throw new Error(`README.md links to files that are not published: ${broken.join(', ')}`);
 }
 
-function check(siteDir) {
+function check(siteDir, images) {
   // view.html: the page of viewers of a push presentation (step 9.3), a second page of the same build.
   const must = ['index.html', 'view.html', '.nojekyll', 'sw.js', 'manifest.webmanifest', 'README.md'];
   for (const f of must) if (!fs.existsSync(path.join(siteDir, f))) throw new Error(`publish directory has no ${f}`);
@@ -132,8 +158,9 @@ function check(siteDir) {
   const list = JSON.parse(precache[1]);
   const missingPre = list.filter((r) => !exists(r));
   if (missingPre.length) throw new Error(`sw.js precaches files missing from the build: ${missingPre.join(', ')}`);
-  // The README is for the readers of the site repository, not a file of the app.
-  if (list.includes('README.md')) throw new Error('sw.js precaches README.md');
+  // The README and its images are for the readers of the site repository, not files of the app.
+  const notApp = list.filter((r) => ['README.md', ...images].includes(r.replace(/^\.\//, '')));
+  if (notApp.length) throw new Error(`sw.js precaches ${notApp.join(', ')}`);
   checkReadme(siteDir);
   // The viewer page and its files are precached with the rest (the build lists every file); the worker lets its navigation through to the network.
   const m = JSON.parse(fs.readFileSync(path.join(siteDir, 'manifest.webmanifest'), 'utf8'));
@@ -174,10 +201,12 @@ const work = fs.mkdtempSync(path.join(os.tmpdir(), 'portulano-deploy-'));
 const buildDir = path.join(work, 'build');
 console.log(`Deploy ${dryRun ? '(dry run) ' : ''}→ ${repo} (${BRANCH})\nWork directory: ${work}`);
 
-// The README first: a bad mark stops the deploy before anything is built.
-//    --readme=<file>: another source (tests of this script).
+// The README first: a bad mark or image stops the deploy before anything is built.
+//    --readme=<file>: another source, its images beside it (tests of this script).
 const readmeFile = args.find((a) => a.startsWith('--readme='))?.slice('--readme='.length) ?? path.join(ROOT, 'README.md');
 const readme = publicReadme(fs.readFileSync(readmeFile, 'utf8'));
+const sourceDir = path.dirname(path.resolve(readmeFile));
+const images = readmeImages(readme, sourceDir);
 
 // 1. Build into the work directory (typecheck + vite build); the project's dist/ is not used.
 //    --build-dir=<dir>: publish a ready build instead (tests of this script).
@@ -207,7 +236,11 @@ if (dryRun) {
 fs.cpSync(buildDir, siteDir, { recursive: true });
 fs.writeFileSync(path.join(siteDir, '.nojekyll'), '');
 fs.writeFileSync(path.join(siteDir, 'README.md'), readme);
-check(siteDir);
+for (const image of images) {
+  fs.mkdirSync(path.join(siteDir, path.dirname(image)), { recursive: true });
+  fs.copyFileSync(path.join(sourceDir, image), path.join(siteDir, image));
+}
+check(siteDir, images);
 
 const files = listFiles(siteDir).sort();
 console.log(`\nVersion: ${version}\nFiles (${files.length}):\n${files.map((f) => `  ${f}`).join('\n')}`);

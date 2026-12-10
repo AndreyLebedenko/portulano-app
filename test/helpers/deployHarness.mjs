@@ -91,6 +91,29 @@ export const README = [
 ].join('\n');
 export const PUBLIC_README = '# App\n\nA zip archive.\n';
 
+/** A file of the source repository: it lies beside the README that runDeploy publishes from. */
+export function writeSource(bare, rel, bytes) {
+  const file = path.join(path.dirname(insideTmp(bare)), ...rel.split('/'));
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, Buffer.from(bytes));
+}
+
+/** The exact bytes of a file of `main` in the bare repository, as hex. */
+export function repoHex(bare, name) {
+  return execFileSync('git', ['--git-dir', insideTmp(bare), 'show', `main:${name}`]).toString('hex');
+}
+
+/** The exact bytes of a file of the project, as hex. */
+export function projectHex(rel) {
+  return fs.readFileSync(path.join(ROOT, ...rel.split('/'))).toString('hex');
+}
+
+/** Makes the Service Worker of a fake build precache one file, which the build need not have. */
+export function precacheOnly(buildDir, name) {
+  const dir = insideTmp(buildDir);
+  fs.writeFileSync(path.join(dir, 'sw.js'), `const SW_VERSION = "x";\nconst PRECACHE = ${JSON.stringify([name])};\n`);
+}
+
 /**
  * Runs the deploy script against the bare repository; returns { ok, output }. `readme`: the text of the README
  * to publish from (by default README above); null: the README of the project.

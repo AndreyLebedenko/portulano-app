@@ -12,11 +12,15 @@ import {
   commitCount,
   initBareRepo,
   makeWorkDir,
+  precacheOnly,
   precacheReadme,
+  projectHex,
   removeWorkDir,
   repoFiles,
+  repoHex,
   runDeploy,
   writeBuild,
+  writeSource,
 } from './helpers/deployHarness.mjs';
 
 let work = '';
@@ -217,6 +221,92 @@ describe('the README of the site', () => {
     60_000,
   );
 
+  // Bytes that text handling would spoil: a PNG signature (with CR LF), zero and 0xff.
+  const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff];
+  const PNG_HEX = '89504e470d0a1a0a00ff';
+
+  it(
+    'brings the images of docs/images/ it shows, byte for byte and not precached, and nothing else from there',
+    inTmp((dir, bare) => {
+      writeSource(bare, 'docs/images/shot.png', PNG);
+      writeSource(bare, 'docs/images/more/b.JPG', PNG);
+      writeSource(bare, 'docs/images/unused.png', PNG);
+      writeSource(bare, 'docs/images/hidden.png', PNG);
+      const build = writeBuild(dir, 'WWWWWWWW');
+      const shown = '# A\n\n![s](docs/images/shot.png) <img src="./docs/images/more/b.JPG?raw=true">\n';
+      const readme = `${shown}<!-- private:start -->\n![h](docs/images/hidden.png)\n<!-- private:end -->\n`;
+      const r = runDeploy(bare, build, {}, readme);
+      expect(r.ok, r.output).toBe(true);
+      const files = repoFiles(bare);
+      expect(Object.keys(files).filter((f) => f.startsWith('docs/')).sort()).toEqual(['docs/images/more/b.JPG', 'docs/images/shot.png']);
+      expect(repoHex(bare, 'docs/images/shot.png')).toBe(PNG_HEX);
+      expect(repoHex(bare, 'docs/images/more/b.JPG')).toBe(PNG_HEX);
+      expect(files['README.md']).toBe(shown);
+      expect(files['sw.js']).not.toContain('docs/');
+
+      // A changed image is a change of the site.
+      writeSource(bare, 'docs/images/shot.png', [...PNG, 1]);
+      const again = runDeploy(bare, build, {}, readme);
+      expect(again.ok, again.output).toBe(true);
+      expect(repoHex(bare, 'docs/images/shot.png')).toBe(`${PNG_HEX}01`);
+      expect(commitCount(bare)).toBe(2);
+    }),
+    120_000,
+  );
+
+  it(
+    'any other file of the source repository, or a missing image, stops the deploy; the site stays as it was',
+    inTmp((dir, bare) => {
+      const good = writeBuild(dir, 'XXXXXXXX');
+      expect(runDeploy(bare, good).ok).toBe(true);
+      const next = writeBuild(dir, 'YYYYYYYY');
+      writeSource(bare, 'secret.png', PNG);
+      writeSource(bare, 'docs/secret.png', PNG);
+      writeSource(bare, 'docs/images/shot.png', PNG);
+      writeSource(bare, 'docs/images/notes.md', PNG);
+      writeSource(bare, 'docs/images/.hidden.png', PNG);
+      const notImage = 'not an image of docs/images/';
+      const notPublished = 'links to files that are not published';
+      const cases: [string, string][] = [
+        ['docs/images/../secret.png', notImage],
+        ['docs/images/../../secret.png', notImage],
+        ['docs/images/%2e%2e/secret.png', notImage],
+        ['docs/images/..\\secret.png', notImage],
+        ['docs/images//shot.png', notImage],
+        ['docs/images/notes.md', notImage],
+        ['docs/images/.hidden.png', notImage],
+        ['docs/images/gone.png', 'no such image: docs/images/gone.png'],
+        ['docs/images/Shot.png', 'docs/images/Shot.png'],
+        ['docs/secret.png', notPublished],
+        ['secret.png', notPublished],
+        ['../secret.png', notPublished],
+        ['/docs/images/shot.png', notPublished],
+        ['C:/docs/images/shot.png', notPublished],
+      ];
+      for (const [target, error] of cases) {
+        const r = runDeploy(bare, next, {}, `# A\n\n![x](${target})\n`);
+        expect([r.ok, target]).toEqual([false, target]);
+        expect(r.output).toContain(error);
+      }
+      expectPublished(bare, good);
+      expect(commitCount(bare)).toBe(1);
+    }),
+    180_000,
+  );
+
+  it(
+    'a Service Worker that would precache an image of the README is refused',
+    inTmp((dir, bare) => {
+      writeSource(bare, 'docs/images/shot.png', PNG);
+      const build = writeBuild(dir, 'ZZZZZZZZ');
+      precacheOnly(build, 'docs/images/shot.png');
+      const r = runDeploy(bare, build, {}, '![s](docs/images/shot.png)\n');
+      expect(r.ok).toBe(false);
+      expect(r.output).toContain('sw.js precaches docs/images/shot.png');
+    }),
+    60_000,
+  );
+
   it(
     'the README of the project passes the checks and keeps nothing of the source repository',
     inTmp((dir, bare) => {
@@ -225,7 +315,9 @@ describe('the README of the site', () => {
       const published = repoFiles(bare)['README.md']!;
       expect(published).toContain('is an ordinary zip archive.\n');
       expect(published).toContain('## Feedback');
-      expect(published).not.toMatch(/## Development|docs\/|\.design|private:|npm /);
+      expect(published).not.toMatch(/## Development|docs\/(?!images\/)|\.design|private:|npm /);
+      expect(published).toContain('(docs/images/screenshot.png)');
+      expect(repoHex(bare, 'docs/images/screenshot.png')).toBe(projectHex('docs/images/screenshot.png'));
     }),
     60_000,
   );

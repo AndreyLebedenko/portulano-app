@@ -4,6 +4,8 @@ A local-first whiteboard for handwritten notes and diagrams, made for a tablet w
 
 **Try it:** https://andreylebedenko.github.io/portulano-site/
 
+![A page in Portulano: a handwritten title, a text block, and a selected canvas block with its toolbar](docs/images/screenshot.png)
+
 > **Early, limited release.** It works and is used for real notes, but there is no sync yet. [Back up what you care about](#your-data).
 
 *A portulan is a hand-drawn sea chart: the coastline is filled in as it is discovered, the inland stays blank.*
@@ -55,6 +57,8 @@ Updates download in the background and apply after you close the app and open it
 ## Live show
 
 A show lets viewers follow along without seeing your whole page, your toolbars or your false starts.
+
+![What a viewer sees in the browser: the latest frame, a download button and the strip of earlier frames](docs/images/viewer.png)
 
 1. **Menu** → **Show** → **Start show**. Send viewers the link or let them scan the QR code. They need no app and no account.
 2. **Hold** the send button at the top left to send what is on screen. A short tap does nothing, on purpose: **a sent frame cannot be taken back.**
