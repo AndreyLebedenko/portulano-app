@@ -1,6 +1,7 @@
 // The diagnostics panel ("Меню" → "Диагностика", closed by its own button): its text, refreshed while it is
 // open, the "Проверить сохранение" check (К-4) and "Очистить данные".
 
+import { t } from '../i18n';
 import { checkRoundTrip } from '../ink/codec';
 import type { Block, Page } from '../model/page';
 import { LONG_FRAME_WINDOW, type Diagnostics } from './diagnostics';
@@ -43,31 +44,29 @@ export function diagText(now: number, s: DiagState): string {
   const ps = s.previews;
   const longest = d.longestFrame();
   const lines = [
-    `Указатель: ${d.pointerType}`,
-    `Давление: ${f(d.pressure, 3)}   Наклон X/Y: ${f(d.tiltX, 0)} / ${f(d.tiltY, 0)}`,
-    `getCoalescedEvents: ${d.coalescedSupported ? 'есть' : 'нет'}   coalesced/событие: ${f(d.avgCoalesced(), 2)}`,
-    `События пера: ${d.penRate(now)} /с`,
-    `Событие → кадр: среднее ${f(e2f.mean, 1)} мс, p95 ${f(e2f.p95, 1)} мс (n=${e2f.n})`,
-    `FPS: ${d.fps(now)}   Самый долгий кадр (из ${LONG_FRAME_WINDOW}): интервал ${f(longest.interval, 1)} мс, работа ${f(longest.work, 1)} мс`,
-    `Превью: ${ps.count} в памяти, ${mb(ps.bytes)} МБ из ${mb(PREVIEW_BUDGET_BYTES)}; в очереди ${ps.queued}${ps.building ? ', строится' : ''}`,
-    `Масштаб страницы: ×${f(s.pageScale, 3)}` + (s.block ? `   внутри блока: ×${f(s.innerScale, 2)}` : ''),
+    t.diag.pointer(d.pointerType),
+    t.diag.pressure(f(d.pressure, 3), f(d.tiltX, 0), f(d.tiltY, 0)),
+    t.diag.coalesced(d.coalescedSupported, f(d.avgCoalesced(), 2)),
+    t.diag.penEvents(d.penRate(now)),
+    t.diag.eventToFrame(f(e2f.mean, 1), f(e2f.p95, 1), e2f.n),
+    t.diag.fps(d.fps(now), LONG_FRAME_WINDOW, f(longest.interval, 1), f(longest.work, 1)),
+    t.diag.previews(ps.count, mb(ps.bytes), mb(PREVIEW_BUDGET_BYTES), ps.queued, !!ps.building),
+    t.diag.pageScale(f(s.pageScale, 3)) + (s.block ? t.diag.innerScale(f(s.innerScale, 2)) : ''),
     snapshotLine(s.snapshot ?? null),
     ...(s.show ?? []),
     ...(s.clipboard ? [s.clipboard] : []),
   ];
   if (s.page) {
     const b = s.page.bounds;
-    lines.push(
-      `Страница: ${s.page.title}, блоков ${s.page.live.length}, границы ${b.w}×${b.h} (x ${b.x}, y ${b.y}), аннотаций ${s.page.annotations.strokes.length} (отрисовано ${s.annotationStrokes})`,
-    );
+    lines.push(t.diag.page(s.page.title, s.page.live.length, b.w, b.h, b.x, b.y, s.page.annotations.strokes.length, s.annotationStrokes));
   }
   lines.push(
     s.block
-      ? `Штрихов в блоке: ${strokesOf(s.block).length}, отрисовано в кадре: ${s.focusStrokes}` +
-          (s.block.kind === 'text' ? `, слов ${s.block.items.length}, строк ${s.block.layout.lines}` : '')
-      : 'Не в фокусе',
-    `Несохранённые изменения: ${s.session?.hasPending ? 'да' : 'нет'}${s.session && !s.session.persistent ? ' (страница не сохраняется)' : ''}`,
-    `Устройство: ${s.deviceId}`,
+      ? t.diag.blockStrokes(strokesOf(s.block).length, s.focusStrokes) +
+          (s.block.kind === 'text' ? t.diag.blockText(s.block.items.length, s.block.layout.lines) : '')
+      : t.diag.notInFocus,
+    t.diag.unsaved(!!s.session?.hasPending, !!s.session && !s.session.persistent),
+    t.diag.device(s.deviceId),
     ...(s.extra ?? []),
     ...s.errors,
   );
@@ -76,20 +75,20 @@ export function diagText(now: number, s: DiagState): string {
 
 /** К-4: encode → decode the strokes of the block and report the max deviation in quantStep units. */
 export function checkSaveText(b: Block | null): string {
-  if (!b) return 'Сначала войдите в фокус блока и нарисуйте штрихи.';
+  if (!b) return t.diag.checkFirst;
   const strokes = strokesOf(b);
-  if (strokes.length === 0) return `Блок ${b.id}: штрихов нет.`;
+  if (strokes.length === 0) return t.diag.checkNone(b.id);
   try {
     const r = checkRoundTrip(strokes);
     const steps = strokes.map((s) => Math.log2(s.quantStep));
     const ok = r.maxDeviationSteps <= 0.5;
     return [
-      `Блок ${b.id}: штрихов ${r.strokes}, точек ${r.points}, ${r.bytes} байт`,
-      `quantStep: от 2^${Math.min(...steps)} до 2^${Math.max(...steps)}`,
-      `Макс. отклонение: ${r.maxDeviationSteps.toFixed(4)} quantStep — ${ok ? 'OK (≤ 0.5)' : 'ПРЕВЫШЕНО (> 0.5)'}`,
+      t.diag.checkBlock(b.id, r.strokes, r.points, r.bytes),
+      t.diag.checkQuant(Math.min(...steps), Math.max(...steps)),
+      t.diag.checkDeviation(r.maxDeviationSteps.toFixed(4), ok),
     ].join('\n');
   } catch (e) {
-    return `Ошибка: ${String(e)}`;
+    return t.diag.checkError(String(e));
   }
 }
 
@@ -139,9 +138,9 @@ export class DiagPanel {
   /** Removes all strokes (blocks, words and annotations) of the current page; blocks stay. */
   private async clearData(): Promise<void> {
     const s = this.host.session();
-    if (!s || !confirm(`Удалить все штрихи и аннотации на странице «${s.page.title}»? Блоки останутся. Отменить нельзя.`)) return;
+    if (!s || !confirm(t.diag.confirmClear(s.page.title))) return;
     this.host.beforeClear();
     const ok = await s.clearStrokes();
-    el('check-result').textContent = ok ? 'Данные очищены.' : 'Не удалось сохранить очистку (см. диагностику).';
+    el('check-result').textContent = ok ? t.diag.cleared : t.diag.clearFailed;
   }
 }

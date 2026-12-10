@@ -8,6 +8,7 @@
 // the on-screen keyboard is open the zone is hidden. Camera and framing are pure functions in view/layout.ts;
 // drawing is in textFocusView.ts.
 
+import { t as words } from '../i18n';
 import { ActiveStroke } from '../ink/activeStroke';
 import { Tool, type Stroke } from '../ink/stroke';
 import type { InputPoint } from '../input/types';
@@ -327,7 +328,7 @@ export class TextFocus {
     if (!obj || !first) return null;
     if (!this.zoneHidden && rectContains(z, first)) {
       if (obj.broken) {
-        this.host.toast('Блок не прочитался и открыт только для просмотра');
+        this.host.toast(words.refuse.blockReadOnly);
         return CONSUMED;
       }
       this.typing.finish(); // typing and a handwritten pass never mix: the typed word ends first
@@ -431,7 +432,7 @@ export class TextFocus {
     const at = sel ?? this.cursorIndex;
     const cmd = sel !== null ? replaceWithWords(this.host.page, obj, sel, glyphs) : insertWords(this.host.page, obj, at, glyphs);
     if (!cmd) {
-      this.host.toast(`${glyphs.length > 1 ? 'Фраза не вставлена' : 'Слово не вставлено'}: страница не больше ${this.host.ceilingText}`);
+      this.host.toast(words.refuse.wordsNotInserted(glyphs.length > 1, this.host.ceilingText));
       return;
     }
     this.selected = null;
@@ -450,12 +451,12 @@ export class TextFocus {
     this.host.redrawMain();
     const parts = splitGlyph(glyph, cutsFromDashes(dashes, glyph, ZONE, this.zone().w));
     if (!parts) {
-      this.host.toast('Прочерк не делит слово: чернила нужны по обе его стороны');
+      this.host.toast(words.refuse.dashNoSplit);
       return;
     }
     const cmd = splitWord(this.host.page, obj, index, parts);
     if (!cmd) {
-      this.host.toast(`Слово не разбито: страница не больше ${this.host.ceilingText}`);
+      this.host.toast(words.refuse.notSplit(this.host.ceilingText));
       return;
     }
     this.selected = null;

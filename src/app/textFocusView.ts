@@ -2,6 +2,7 @@
 // dimmed, with the block framed; the handwriting input zone at the bottom with its
 // guides and the strokes of the pass being written (a space dash is drawn faint).
 
+import { t } from '../i18n';
 import type { Stroke } from '../ink/stroke';
 import type { Rect } from '../view/camera';
 import { ZONE_BASELINE, ZONE_X_HEIGHT } from '../view/layout';
@@ -95,11 +96,11 @@ export function drawInputZone(
     ctx.fillStyle = '#8a93a3';
     ctx.font = '15px -apple-system, system-ui, sans-serif';
     if (sample) {
-      ctx.fillText('Прочерк под сплошной линией разобьёт слово в этом месте', zone.x + 20, zone.y + 28);
-      ctx.fillText('Напишите слово заново — оно заменит выбранное', zone.x + 20, zone.y + 50);
+      ctx.fillText(t.zone.split, zone.x + 20, zone.y + 28);
+      ctx.fillText(t.zone.replace, zone.x + 20, zone.y + 50);
     } else {
-      ctx.fillText('Пишите здесь — после паузы слова встанут на место курсора', zone.x + 20, zone.y + 28);
-      ctx.fillText('Прочерк под сплошной линией — пробел, он сразу вставляет написанное', zone.x + 20, zone.y + 50);
+      ctx.fillText(t.zone.write, zone.x + 20, zone.y + 28);
+      ctx.fillText(t.zone.space, zone.x + 20, zone.y + 50);
     }
   }
   for (const s of strokes) {

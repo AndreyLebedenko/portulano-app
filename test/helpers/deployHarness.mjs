@@ -70,15 +70,45 @@ export function breakViewer(buildDir, how) {
   else fs.writeFileSync(file, ['<!doctype html>', '<script type="module" src="./assets/view-GONE.js"></script>', ''].join('\n'));
 }
 
-/** Runs the deploy script against the bare repository; returns { ok, output }. */
-export function runDeploy(bare, buildDir, extraEnv = {}) {
+/** Makes the Service Worker of a fake build precache a README.md. */
+export function precacheReadme(buildDir) {
+  const dir = insideTmp(buildDir);
+  fs.writeFileSync(path.join(dir, 'README.md'), 'x');
+  fs.writeFileSync(path.join(dir, 'sw.js'), 'const SW_VERSION = "x";\nconst PRECACHE = ["README.md"];\n');
+}
+
+/** A README with private parts (a whole section and a piece of a sentence), and what is left of it. */
+export const README = [
+  '# App',
+  '',
+  'A zip archive<!-- private:start -->, see [format](docs/format.md)<!-- private:end -->.',
+  '',
+  '<!-- private:start -->',
+  '## Development',
+  'See [spec](<.design/a spec.md>).',
+  '<!-- private:end -->',
+  '',
+].join('\n');
+export const PUBLIC_README = '# App\n\nA zip archive.\n';
+
+/**
+ * Runs the deploy script against the bare repository; returns { ok, output }. `readme`: the text of the README
+ * to publish from (by default README above); null: the README of the project.
+ */
+export function runDeploy(bare, buildDir, extraEnv = {}, readme = README) {
   insideTmp(bare);
   insideTmp(buildDir);
   const env = { ...process.env, ...GIT_ENV, GIT_CONFIG_GLOBAL: path.join(path.dirname(bare), 'gitconfig'), ...extraEnv };
   delete env.npm_config_dry_run;
   delete env.DEPLOY_REPO;
+  const args = [DEPLOY, `--repo=${bare}`, `--build-dir=${buildDir}`];
+  if (readme !== null) {
+    const file = path.join(path.dirname(bare), 'README.source.md');
+    fs.writeFileSync(file, readme);
+    args.push(`--readme=${file}`);
+  }
   try {
-    const output = execFileSync(process.execPath, [DEPLOY, `--repo=${bare}`, `--build-dir=${buildDir}`], {
+    const output = execFileSync(process.execPath, args, {
       env,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],

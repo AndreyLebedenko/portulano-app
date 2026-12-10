@@ -2,6 +2,8 @@
 // as an installed PWA, a small dismissible banner at the top says how to install it.
 // It does not cover the drawing area beyond its own strip and takes no pen input.
 
+import { t } from '../i18n';
+
 export type InstallPlatform = 'ios' | 'android' | 'other';
 
 /** iPadOS Safari reports itself as Macintosh; touch points tell it from a Mac. */
@@ -11,12 +13,9 @@ export function installPlatform(userAgent: string, maxTouchPoints: number): Inst
   return 'other';
 }
 
-const IOS = 'iPad / iPhone, Safari: «Поделиться» → «На экран „Домой“» → «Добавить».';
-const ANDROID = 'Android, Chrome: меню ⋮ → «Установить приложение» (или «Добавить на главный экран»).';
-
 export function installText(p: InstallPlatform): string {
-  const how = p === 'ios' ? IOS : p === 'android' ? ANDROID : `${IOS} ${ANDROID}`;
-  return `Установите приложение на домашний экран — из вкладки браузер может удалить данные. ${how}`;
+  const { ios, android, text } = t.install;
+  return text(p === 'ios' ? ios : p === 'android' ? android : `${ios} ${android}`);
 }
 
 export const DISMISSED_KEY = 'whiteboard-install-banner-dismissed';
@@ -38,7 +37,7 @@ export function showInstallBanner(standalone: boolean): void {
   text.textContent = installText(installPlatform(navigator.userAgent, navigator.maxTouchPoints ?? 0));
   const close = document.createElement('button');
   close.textContent = '×';
-  close.title = 'Закрыть';
+  close.title = t.install.close;
   close.addEventListener('click', () => {
     bar.remove();
     try {

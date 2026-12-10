@@ -4,8 +4,10 @@
 // gestures in penTools.ts / selectTool.ts / lassoTool.ts (in canvas focus and, for annotations, on the page), text focus and its input
 // zone in textFocus.ts, the keyboard of a text block in keyboardInput.ts, copy and paste of blocks and of
 // the strokes of the lasso (of a canvas or of the page) in clipboardController.ts, the finger tap that picks "Выбор"
-// in tapSelect.ts; logic lives in the pure modules (model/, view/, ink/, input/).
+// in tapSelect.ts; logic lives in the pure modules (model/, view/, ink/, input/). The words are in i18n/
+// (picking the other language: languageSwitch.ts).
 
+import { lang, storeLanguage, t } from '../i18n';
 import type { Stroke } from '../ink/stroke';
 import { InputLayer } from '../input/dom';
 import type { InputEvent, InputPoint } from '../input/types';
@@ -38,6 +40,7 @@ import { ClipboardStore } from './clipboardStore';
 import { Diagnostics } from './diagnostics';
 import { DiagPanel } from './diagPanel';
 import { KeyboardController } from './keyboardInput';
+import { LanguageSwitch, type SwitchHost } from './languageSwitch';
 import { LassoTool, type LassoSheet } from './lassoTool';
 import type { ClipboardHost } from './clipboardController';
 import { MinimapView } from './minimapView';
@@ -49,7 +52,7 @@ import { PreviewManager } from './previews';
 import type { TransferHost } from './pageTransfer';
 import { SelectTool, type SelectHost } from './selectTool';
 import { browserClipboard } from './systemClipboard';
-import { PageSession, TEST_PAGE_TITLE, openTestPage, openUserPage } from './session';
+import { PageSession, openTestPage, openUserPage } from './session';
 import { PageStore } from './storage';
 import { shortcutKey } from './shortcuts';
 import { ShowPult } from './showPult';
@@ -71,7 +74,8 @@ const FOCUS_FILL = 0.92;
 /** Preview building gets the rest of this much of each frame (at least MIN_SLICE_MS). */
 const FRAME_WORK_MS = 8;
 const MIN_SLICE_MS = 2;
-const CEILING = `${MAX_PAGE_SIDE.toLocaleString('ru-RU')} × ${MAX_PAGE_SIDE.toLocaleString('ru-RU')}`;
+/** The largest page, in the words of the current language. */
+const ceilingText = () => t.page.ceiling(MAX_PAGE_SIDE);
 /** Open dialogs (the key of the relay, the menu of the show, its QR code): their keys are theirs. */
 const DIALOGS = '.key-dialog, .show-menu, .qr-screen, .tool-menu:not(.hidden)';
 
@@ -181,7 +185,9 @@ export class App {
   private readonly pult = new ShowPult({
     root: $('show-pult'),
     touchAllowed: (t) => this.input.processor.palm.touchAllowed(t),
-    send: () => void this.showControl.sendFrame(),
+    send: () => {
+      if (!this.languageSwitch.active) void this.showControl.sendFrame(); // the app is about to restart
+    },
     open: () => this.showControl.open(),
     toast: (m) => this.toast(m),
   });
@@ -200,6 +206,11 @@ export class App {
   private activeDirty = false;
   private lastFocusStrokes = 0;
   private lastAnnotationStrokes = 0;
+
+  /** The other language of "Меню": saves everything and restarts the app with it. */
+  private readonly languageSwitch = new LanguageSwitch(this.makeSwitchHost());
+  /** How many toasts were shown (a refusal while the writing is being ended shows one). */
+  private toasts = 0;
 
   private readonly diag = new Diagnostics();
   private deviceId = '—';
@@ -245,6 +256,7 @@ export class App {
       exit: () => this.exitFocus(performance.now()),
       diagnostics: () => this.diagPanel.open(),
       show: () => this.showControl.open(),
+      language: () => void this.languageSwitch.switchTo(lang === 'ru' ? 'en' : 'ru'),
     });
 
     this.resize();
@@ -253,7 +265,7 @@ export class App {
     // and Cmd/Ctrl + A while the lasso is the tool (shortcuts.ts).
     document.addEventListener('keydown', (e) =>
       shortcutKey(e, {
-        dialogOpen: () => document.querySelector(DIALOGS) !== null,
+        dialogOpen: () => this.languageSwitch.active || document.querySelector(DIALOGS) !== null,
         isTypingField: (t) => this.keyboard.owns(t),
         lassoOn: () => this.lassoSheet() !== null,
         selectAll: () => this.selectAll(),
@@ -416,7 +428,7 @@ export class App {
     this.errors = r.errors;
     this.userSession = r.session;
     this.setSession(r.session);
-    if (r.origin === 'migrated') this.toast('Рисунки шага 0 перенесены на страницу');
+    if (r.origin === 'migrated') this.toast(t.page.migrated);
   }
 
   /** For .wbpage export/import (pageTransfer.ts). */
@@ -436,7 +448,8 @@ export class App {
   }
 
   private saveError(e: unknown): void {
-    this.errors = [...this.errors.filter((m) => !m.startsWith('Ошибка сохранения')), `Ошибка сохранения: ${String(e)}`];
+    const prefix = t.page.saveErrorPrefix;
+    this.errors = [...this.errors.filter((m) => !m.startsWith(prefix)), `${prefix}: ${String(e)}`];
   }
 
   private setSession(s: PageSession): void {
@@ -477,11 +490,11 @@ export class App {
         this.updateUi();
         const r = await openTestPage(
           (e) => this.saveError(e),
-          (t) => ($('check-result').textContent = $('hint').textContent = t),
+          (text) => ($('check-result').textContent = $('hint').textContent = text),
         );
         this.errors = [...this.errors, ...r.errors];
         this.setSession(r.session);
-        $('check-result').textContent = `${TEST_PAGE_TITLE}: ${r.session.page.live.length} canvas.`;
+        $('check-result').textContent = t.page.testOpened(t.page.testTitle, r.session.page.live.length);
       }
     } finally {
       this.busy = false;
@@ -566,7 +579,7 @@ export class App {
   // ---------- input ----------
 
   private onInput(e: InputEvent): void {
-    if (!this.session) return; // page not loaded yet
+    if (!this.session || this.languageSwitch.active) return; // page not loaded yet, or the app is restarting
     const now = performance.now();
     switch (e.type) {
       case 'penDown':
@@ -640,7 +653,7 @@ export class App {
       return;
     }
     if (tools.pageTool === 'newCanvas' || tools.pageTool === 'newText') return this.newBlock(toWorld(this.pageCam, first), tools.pageTool === 'newText');
-    if (this.session!.page.annotations.broken) return this.refuse('Аннотации не прочитались и открыты только для просмотра');
+    if (this.session!.page.annotations.broken) return this.refuse(t.refuse.annotationsReadOnly);
     if (tools.pageTool === 'lasso') {
       this.gesture = this.lasso.down(first, this.session!.page.annotations, this.pageCam);
       return;
@@ -667,7 +680,7 @@ export class App {
     const sheet = this.lassoSheet();
     if (!sheet) return;
     this.cancelPen();
-    if (sheet.broken) return this.toast(this.focus ? 'Блок не прочитался и открыт только для просмотра' : 'Аннотации не прочитались и открыты только для просмотра');
+    if (sheet.broken) return this.toast(this.focus ? t.refuse.blockReadOnly : t.refuse.annotationsReadOnly);
     this.lasso.select(sheet, sheet.strokes);
   }
 
@@ -690,7 +703,7 @@ export class App {
     const page = this.session!.page;
     const created = text ? createText(page, c) : createBlock(page, { x: c.x - NEW_CANVAS_W / 2, y: c.y - NEW_CANVAS_H / 2, w: NEW_CANVAS_W, h: NEW_CANVAS_H });
     this.gesture = CONSUMED;
-    if (!created) return this.toast(`Здесь нельзя: страница не больше ${CEILING}`);
+    if (!created) return this.toast(t.refuse.notHere(ceilingText()));
     this.tapSelect.switchTo('quickPen');
     this.record(created.cmd);
     this.updateUi();
@@ -727,7 +740,9 @@ export class App {
       get pageCam() {
         return app.pageCam;
       },
-      ceilingText: CEILING,
+      get ceilingText() {
+        return ceilingText();
+      },
       record: (cmd, scope, redraw) => app.record(cmd, scope, redraw),
       changed: (id) => {
         app.session?.objectChanged(id);
@@ -818,7 +833,9 @@ export class App {
       isTypingField: (t) => app.keyboard.owns(t),
       toast: (m) => app.toast(m),
       refresh: () => app.refreshButtons(),
-      ceilingText: CEILING,
+      get ceilingText() {
+        return ceilingText();
+      },
     };
   }
 
@@ -953,7 +970,48 @@ export class App {
   // ---------- UI ----------
 
   private toast(msg: string): void {
+    this.toasts++;
     this.toaster.show(msg);
+  }
+
+  // ---------- the other language ----------
+
+  private makeSwitchHost(): SwitchHost {
+    const app = this;
+    return {
+      ready: () => app.session !== null && !app.busy,
+      settleShow: () => app.showControl.settle(),
+      finishWriting: () => app.finishWriting(),
+      save: () => app.saveAll(),
+      resume: () => {
+        if (app.focus?.kind === 'text') app.keyboard.enter();
+        app.refreshButtons();
+      },
+      store: (l) => storeLanguage(l),
+      reload: () => location.reload(),
+      toast: (m) => app.toast(m),
+    };
+  }
+
+  /**
+   * Everything being written becomes content: the pen gesture ends, the word of the zone and the word being typed
+   * are inserted. False when something was refused: its toast is on the screen and must stay readable.
+   */
+  private finishWriting(): boolean {
+    const said = this.toasts;
+    this.pult.abort();
+    this.cancelPen();
+    this.text.flush();
+    this.keyboard.exit(); // nothing more can be typed; the on-screen keyboard closes
+    return this.toasts === said;
+  }
+
+  /** Writes the pages of the sessions; false when something of them is not on the device. */
+  private async saveAll(): Promise<boolean> {
+    const sessions = [this.userSession, this.session].filter((s) => s !== null);
+    if (sessions.some((s) => !s.persistent)) return false; // the page lives in memory only: a restart would lose it
+    await Promise.all(sessions.map((s) => s.flush()));
+    return sessions.every((s) => !s.hasPending);
   }
 
   private buildUi(): void {
@@ -962,10 +1020,10 @@ export class App {
   }
 
   private toolsChanged(): void {
-    const t = this.toolbars.state;
+    const tools = this.toolbars.state;
     this.tapSelect.userChose();
-    if (t.pageTool !== 'select') this.select.clear();
-    if ((this.focus ? t.focusTool : t.pageTool) !== 'lasso') this.lasso.clear();
+    if (tools.pageTool !== 'select') this.select.clear();
+    if ((this.focus ? tools.focusTool : tools.pageTool) !== 'lasso') this.lasso.clear();
     this.updateUi();
   }
 
@@ -994,9 +1052,9 @@ export class App {
     $('crumbs').classList.toggle('hidden', !inFocus);
     const hint = $('hint');
     hint.classList.toggle('hidden', inFocus || ready);
-    hint.textContent = 'Загрузка…';
+    hint.textContent = t.app.loading;
     const onTest = ready && this.session !== this.userSession;
-    $('test-page').textContent = onTest ? 'Вернуться к своей странице' : 'Открыть тестовую страницу К-5';
+    $('test-page').textContent = onTest ? t.page.testBack : t.page.testOpen;
     this.renderCrumbs();
     this.mainDirty = true;
   }

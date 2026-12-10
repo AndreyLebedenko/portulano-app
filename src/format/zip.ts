@@ -6,6 +6,7 @@
 // via DecompressionStream('deflate-raw')); CRC-32 and sizes are checked.
 // Not supported (rejected): zip64, encryption, multi-disk archives.
 
+import { t } from '../i18n';
 import { crc32 } from './crc32';
 
 export interface ZipEntry {
@@ -37,7 +38,7 @@ export function writeZip(entries: readonly ZipEntry[]): Uint8Array {
   const parts: { name: Uint8Array; data: Uint8Array; crc: number; offset: number }[] = [];
   let offset = 0;
   for (const e of entries) {
-    if (names.has(e.name)) throw new ZipError(`повторяющееся имя в архиве: ${e.name}`);
+    if (names.has(e.name)) throw new ZipError(t.zip.duplicate(e.name));
     names.add(e.name);
     const name = utf8.encode(e.name);
     parts.push({ name, data: e.data, crc: crc32(e.data), offset });
@@ -46,7 +47,7 @@ export function writeZip(entries: readonly ZipEntry[]): Uint8Array {
   const cdStart = offset;
   let cdSize = 0;
   for (const p of parts) cdSize += 46 + p.name.length;
-  if (parts.length > 0xffff || cdStart + cdSize > 0xffffffff) throw new ZipError('архив слишком велик (zip64 не поддерживается)');
+  if (parts.length > 0xffff || cdStart + cdSize > 0xffffffff) throw new ZipError(t.zip.tooLarge);
 
   const out = new Uint8Array(cdStart + cdSize + EOCD_SIZE);
   const v = new DataView(out.buffer);
@@ -113,21 +114,21 @@ function findEocd(v: DataView): number {
 export async function readZip(bytes: Uint8Array): Promise<Map<string, Uint8Array>> {
   const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const eocd = v.byteLength >= EOCD_SIZE ? findEocd(v) : -1;
-  if (eocd < 0) throw new ZipError('файл не является zip-архивом');
+  if (eocd < 0) throw new ZipError(t.zip.notZip);
   const disk = v.getUint16(eocd + 4, true);
   const cdDisk = v.getUint16(eocd + 6, true);
   const count = v.getUint16(eocd + 10, true);
   const cdSize = v.getUint32(eocd + 12, true);
   const cdStart = v.getUint32(eocd + 16, true);
-  if (disk !== 0 || cdDisk !== 0 || v.getUint16(eocd + 8, true) !== count) throw new ZipError('многотомные zip-архивы не поддерживаются');
-  if (count === 0xffff || cdSize === 0xffffffff || cdStart === 0xffffffff) throw new ZipError('zip64 не поддерживается');
-  if (cdStart + cdSize > eocd) throw new ZipError('повреждён каталог zip-архива');
+  if (disk !== 0 || cdDisk !== 0 || v.getUint16(eocd + 8, true) !== count) throw new ZipError(t.zip.multiDisk);
+  if (count === 0xffff || cdSize === 0xffffffff || cdStart === 0xffffffff) throw new ZipError(t.zip.zip64);
+  if (cdStart + cdSize > eocd) throw new ZipError(t.zip.badDirectory);
 
   const decoder = new TextDecoder();
   const out = new Map<string, Uint8Array>();
   let o = cdStart;
   for (let i = 0; i < count; i++) {
-    if (o + 46 > eocd || v.getUint32(o, true) !== SIG_CENTRAL) throw new ZipError('повреждён каталог zip-архива');
+    if (o + 46 > eocd || v.getUint32(o, true) !== SIG_CENTRAL) throw new ZipError(t.zip.badDirectory);
     const flags = v.getUint16(o + 8, true);
     const method = v.getUint16(o + 10, true);
     const crc = v.getUint32(o + 16, true);
@@ -137,15 +138,15 @@ export async function readZip(bytes: Uint8Array): Promise<Map<string, Uint8Array
     const extraLen = v.getUint16(o + 30, true);
     const commentLen = v.getUint16(o + 32, true);
     const local = v.getUint32(o + 42, true);
-    if (o + 46 + nameLen > eocd) throw new ZipError('повреждён каталог zip-архива');
+    if (o + 46 + nameLen > eocd) throw new ZipError(t.zip.badDirectory);
     const name = decoder.decode(bytes.subarray(o + 46, o + 46 + nameLen));
     o += 46 + nameLen + extraLen + commentLen;
     if (name.endsWith('/')) continue;
-    if (flags & FLAG_ENCRYPTED) throw new ZipError(`зашифрованный файл в архиве: ${name}`);
-    if (out.has(name)) throw new ZipError(`повторяющееся имя в архиве: ${name}`);
-    if (local + 30 > cdStart || v.getUint32(local, true) !== SIG_LOCAL) throw new ZipError(`повреждён заголовок файла ${name}`);
+    if (flags & FLAG_ENCRYPTED) throw new ZipError(t.zip.encrypted(name));
+    if (out.has(name)) throw new ZipError(t.zip.duplicate(name));
+    if (local + 30 > cdStart || v.getUint32(local, true) !== SIG_LOCAL) throw new ZipError(t.zip.badHeader(name));
     const start = local + 30 + v.getUint16(local + 26, true) + v.getUint16(local + 28, true);
-    if (start + compSize > cdStart) throw new ZipError(`файл ${name} выходит за пределы архива`);
+    if (start + compSize > cdStart) throw new ZipError(t.zip.outOfBounds(name));
     const raw = bytes.subarray(start, start + compSize);
     let data: Uint8Array;
     if (method === METHOD_STORED) {
@@ -154,13 +155,13 @@ export async function readZip(bytes: Uint8Array): Promise<Map<string, Uint8Array
       try {
         data = await inflateRaw(raw);
       } catch (e) {
-        throw new ZipError(`не удалось распаковать ${name}: ${String(e)}`);
+        throw new ZipError(t.zip.inflate(name, String(e)));
       }
     } else {
-      throw new ZipError(`метод сжатия ${method} не поддерживается (${name})`);
+      throw new ZipError(t.zip.method(method, name));
     }
-    if (data.length !== size) throw new ZipError(`неверный размер файла ${name}: ${data.length} вместо ${size}`);
-    if (crc32(data) !== crc) throw new ZipError(`неверная контрольная сумма (CRC-32) файла ${name}`);
+    if (data.length !== size) throw new ZipError(t.zip.size(name, data.length, size));
+    if (crc32(data) !== crc) throw new ZipError(t.zip.crc(name));
     out.set(name, data);
   }
   return out;

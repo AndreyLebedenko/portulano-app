@@ -5,6 +5,7 @@
 // confirmation that names the current page and its block count; undo history is cleared.
 
 import { WBPAGE_EXT, readWbpage, writeWbpage } from '../format/wbpage';
+import { t } from '../i18n';
 import { decodeInk } from '../ink/codec';
 import { Page } from '../model/page';
 import { download } from './fileDownload';
@@ -49,7 +50,7 @@ export class PageTransfer {
     exportBtn: HTMLElement,
     importBtn: HTMLElement,
   ) {
-    this.shareBtn = iconButton('Поделиться файлом', 'share', () => void this.sharePending(), 'hidden');
+    this.shareBtn = iconButton(t.transfer.shareFile, 'share', () => void this.sharePending(), 'hidden');
     exportBtn.after(this.shareBtn);
     // No `accept`: iPadOS greys out files with an unknown extension such as .wbpage.
     this.picker = document.createElement('input');
@@ -71,28 +72,28 @@ export class PageTransfer {
     this.setPending(null);
     try {
       const page = await this.host.flushedPage();
-      if (!page) return this.host.report('Страница ещё не загружена.');
-      this.host.report('Готовлю файл…');
+      if (!page) return this.host.report(t.transfer.notLoaded);
+      this.host.report(t.transfer.preparing);
       const thumb = await renderThumb(page).catch(() => undefined);
       const bytes = writeWbpage(page.toStored(), thumb);
       const file = new File([bytes as Uint8Array<ArrayBuffer>], exportFileName(page.title, new Date()), { type: 'application/zip' });
-      const info = `${file.name}: ${(bytes.length / 1024).toFixed(1)} КБ, блоков ${page.live.length}`;
+      const info = t.transfer.info(file.name, (bytes.length / 1024).toFixed(1), page.live.length);
       if (navigator.canShare?.({ files: [file] })) {
         try {
           await navigator.share({ files: [file] });
-          this.host.report(`Выгружено: ${info}`);
+          this.host.report(t.transfer.exported(info));
         } catch (e) {
-          if (e instanceof DOMException && e.name === 'AbortError') return this.host.report('Выгрузка отменена.');
+          if (e instanceof DOMException && e.name === 'AbortError') return this.host.report(t.transfer.exportCancelled);
           // Typically NotAllowedError: the tap is "too old" after preparing the file.
           this.setPending(file);
-          this.host.report(`Файл готов (${info}). Нажмите кнопку со значком «Поделиться» (стрелка вверх).`);
+          this.host.report(t.transfer.ready(info));
         }
       } else {
         download(file);
-        this.host.report(`Скачано: ${info}`);
+        this.host.report(t.transfer.downloaded(info));
       }
     } catch (e) {
-      this.host.report(`Не удалось выгрузить: ${String(e)}`);
+      this.host.report(t.transfer.exportFailed(String(e)));
     } finally {
       this.busy = false;
     }
@@ -109,12 +110,12 @@ export class PageTransfer {
     try {
       await navigator.share({ files: [f] });
       this.setPending(null);
-      this.host.report(`Выгружено: ${f.name}`);
+      this.host.report(t.transfer.exported(f.name));
     } catch (e) {
       if (e instanceof DOMException && e.name === 'AbortError') return;
       download(f);
       this.setPending(null);
-      this.host.report(`Поделиться не удалось (${String(e)}), файл скачан: ${f.name}`);
+      this.host.report(t.transfer.shareFailed(String(e), f.name));
     }
   }
 
@@ -127,15 +128,15 @@ export class PageTransfer {
       const page = Page.fromStored(stored, errors, Date.now, undefined, decodeInk, measureTyped);
       const cur = this.host.userPage();
       const question = cur
-        ? `Текущая страница «${cur.title}» (блоков: ${cur.live.length}) будет заменена страницей «${page.title}» из файла (блоков: ${page.live.length}). Отменить нельзя. Продолжить?`
-        : `Текущая страница будет заменена страницей «${page.title}» из файла (блоков: ${page.live.length}). Продолжить?`;
-      if (!confirm(question)) return this.host.report('Загрузка отменена.');
+        ? t.transfer.replaceCurrent(cur.title, cur.live.length, page.title, page.live.length)
+        : t.transfer.replace(page.title, page.live.length);
+      if (!confirm(question)) return this.host.report(t.transfer.importCancelled);
       await this.host.flushUser();
       const session = await replaceUserPage(page, (e) => this.host.saveError(e));
       this.host.showUserSession(session, errors);
-      this.host.report(`Загружено из ${file.name}: «${page.title}», блоков ${page.live.length}.${errors.length ? ' Есть ошибки — см. выше.' : ''}`);
+      this.host.report(t.transfer.imported(file.name, page.title, page.live.length, errors.length > 0));
     } catch (e) {
-      this.host.report(`Файл не загружен: ${e instanceof Error ? e.message : String(e)}`);
+      this.host.report(t.transfer.importFailed(e instanceof Error ? e.message : String(e)));
     } finally {
       this.busy = false;
     }

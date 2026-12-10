@@ -3,6 +3,7 @@
 // selectTool.ts, the lasso in lassoTool.ts. Every finished gesture is recorded as
 // ONE history step (a whole eraser touch, a whole drag).
 
+import { t as words } from '../i18n';
 import { ActiveStroke } from '../ink/activeStroke';
 import { eraserHits, sampleSegment } from '../ink/geometry';
 import { Tool, bboxIntersects, type InkPoint, type Stroke } from '../ink/stroke';
@@ -106,7 +107,7 @@ export class InkGesture implements PenGesture {
     const t = this.target;
     if (t === 'annotations') {
       if (!h.page.canPlace(bboxToRect(strokeBounds(stroke)))) {
-        h.toast(`Штрих не сохранён: страница не больше ${h.ceilingText}`);
+        h.toast(words.refuse.strokeNotSaved(h.ceilingText));
         return;
       }
       const before = h.page.annotations.strokes;

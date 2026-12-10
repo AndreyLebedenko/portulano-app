@@ -10,6 +10,7 @@
 // because this module has no access to it. Delivery: the system "Поделиться" with the file where
 // the browser has it, otherwise a download. Reading the scene changes nothing in the app.
 
+import { t } from '../i18n';
 import type { Block, Page } from '../model/page';
 import type { Camera, Rect } from '../view/camera';
 import { workArea, type Insets } from '../view/layout';
@@ -124,15 +125,15 @@ export interface Snapshot {
 export async function takeSnapshot(scene: SnapshotScene, env: SnapshotEnv = domEnv): Promise<Snapshot> {
   const t0 = env.now();
   const box = frameBox(snapshotArea(scene), scene.dpr);
-  if (box.w < 1 || box.h < 1) throw new Error('нечего показывать: область содержимого пуста');
+  if (box.w < 1 || box.h < 1) throw new Error(t.snapshot.empty);
   const canvas = env.createCanvas(box.w, box.h);
   try {
     const ctx = canvas.getContext('2d', { alpha: false });
-    if (!ctx) throw new Error('не удалось создать холст для кадра');
+    if (!ctx) throw new Error(t.snapshot.noSurface);
     paintSnapshot(ctx, scene);
     const t1 = env.now();
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
-    if (!blob) throw new Error('браузер не смог закодировать кадр в PNG');
+    if (!blob) throw new Error(t.snapshot.noPng);
     return { blob, width: box.w, height: box.h, drawMs: t1 - t0, encodeMs: env.now() - t1 };
   } finally {
     canvas.width = 0; // Safari keeps canvas memory until the canvas is shrunk
@@ -200,11 +201,9 @@ export interface LastSnapshot {
 
 /** Diagnostics line: size, PNG size and the time of the last frame. */
 export function snapshotLine(s: LastSnapshot | null): string {
-  if (!s) return 'Последний кадр: нет';
+  if (!s) return t.snapshot.lineNone;
   const kb = (s.bytes / 1024).toFixed(1);
-  const how = { shared: 'отдан в «Поделиться»', downloaded: 'скачан', cancelled: 'отменён', failed: 'не удался', relay: 'для реле (см. строку показа)' }[s.delivery];
-  const time = `рисование ${Math.round(s.drawMs)} мс + PNG ${Math.round(s.encodeMs)} мс`;
-  return `Последний кадр: ${s.width}×${s.height} px, ${kb} КБ, ${time}; ${how}${s.note ? ` (${s.note})` : ''}`;
+  return t.snapshot.line(s.width, s.height, kb, Math.round(s.drawMs), Math.round(s.encodeMs), t.snapshot.delivery[s.delivery], s.note ?? '');
 }
 
 /** Takes the frame of the scene and hands it out: to the relay (`capture`) or to the system "Поделиться" (`show`). The app only supplies the scene and a place for messages. */
@@ -228,7 +227,7 @@ export class FrameTaker {
     try {
       return await job(scene);
     } catch (e) {
-      this.report(`Кадр не получился: ${e instanceof Error ? e.message : String(e)}`);
+      this.report(t.snapshot.failed(e instanceof Error ? e.message : String(e)));
       this.last = { at: new Date(), name: '', width: 0, height: 0, bytes: 0, drawMs: 0, encodeMs: 0, delivery: 'failed', note: String(e) };
       return null;
     } finally {
@@ -254,8 +253,8 @@ export class FrameTaker {
       const file = new File([snap.blob], snapshotFileName(at), { type: 'image/png' });
       const d = await deliverSnapshot(file, this.delivery());
       this.last = { at, name: file.name, width: snap.width, height: snap.height, bytes: file.size, drawMs: snap.drawMs, encodeMs: snap.encodeMs, delivery: d.kind };
-      if (d.kind === 'downloaded' && d.reason) this.last.note = `«Поделиться» не сработало: ${d.reason}`;
-      this.report(d.kind === 'cancelled' ? 'Отправка кадра отменена' : d.kind === 'shared' ? 'Кадр отдан' : `Кадр скачан: ${file.name}`);
+      if (d.kind === 'downloaded' && d.reason) this.last.note = t.snapshot.shareFailed(d.reason);
+      this.report(d.kind === 'cancelled' ? t.snapshot.cancelled : d.kind === 'shared' ? t.snapshot.shared : t.snapshot.downloaded(file.name));
     });
   }
 }

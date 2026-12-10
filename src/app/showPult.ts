@@ -3,11 +3,11 @@
 // sent and the state of the link; a tap there opens the window of the show (showUi.ts). It only draws the
 // view of showControl.ts and passes the author's wishes on.
 
+import { t } from '../i18n';
 import { HOLD_MS, HoldGesture, type HoldSource, type HoldTimers } from './holdGesture';
 import { icon } from './icons';
 import { statusText, type ShowView } from './showControl';
 
-export const HOLD_HINT = 'Удерживайте, чтобы отправить кадр';
 /** How long the button shows that a frame was delivered, ms. */
 export const DONE_MS = 1500;
 /** A pointer that strays this far outside the button has left it, px. */
@@ -57,7 +57,7 @@ export class ShowPult {
         ready: () => !this.capturing,
         filling: (on) => void p.root.classList.toggle('holding', on),
         fire: () => p.send(),
-        hint: () => p.toast(HOLD_HINT),
+        hint: () => p.toast(t.pult.holdHint),
       },
       this.timers,
     );
@@ -70,8 +70,8 @@ export class ShowPult {
     this.sendButton = el('button', 'pult-send');
     this.sendButton.type = 'button';
     this.sendButton.innerHTML = `${RING}<span class="pult-go">${icon('show')}</span><span class="pult-ok">${icon('check')}</span>`;
-    this.sendButton.title = HOLD_HINT;
-    this.sendButton.setAttribute('aria-label', 'Отправить кадр (удерживать)');
+    this.sendButton.title = t.pult.holdHint;
+    this.sendButton.setAttribute('aria-label', t.pult.send);
     this.sendButton.setAttribute('style', `--hold: ${HOLD_MS}ms`);
     this.bindSend(this.sendButton);
 
@@ -84,7 +84,7 @@ export class ShowPult {
     this.count = el('span', 'pult-count');
     this.queue = el('span', 'pult-queue hidden');
     this.offline = el('span', 'pult-offline hidden');
-    this.offline.textContent = 'нет связи';
+    this.offline.textContent = t.pult.offline;
     this.last.append(this.thumb, this.blank, this.count, this.queue, this.offline);
     this.last.addEventListener('click', () => p.open());
     this.last.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -161,15 +161,15 @@ export class ShowPult {
     this.showFrame(view.frame);
 
     this.blank.textContent = String(view.sent);
-    this.count.textContent = `отправлено: ${view.sent}`;
+    this.count.textContent = t.pult.sent(view.sent);
     // One frame on its way is the normal case; more than one, or no link, is a queue the author should see.
     const backlog = view.waiting || view.queued > 1;
     const sending = !backlog && (view.capturing || view.queued > 0);
-    this.queue.textContent = backlog ? `в очереди: ${view.queued}` : sending ? 'отправка…' : '';
+    this.queue.textContent = backlog ? t.pult.queued(view.queued) : sending ? t.pult.sending : '';
     this.queue.classList.toggle('hidden', !backlog && !sending);
     this.queue.classList.toggle('alert', backlog);
     this.offline.classList.toggle('hidden', !view.waiting);
-    this.last.setAttribute('aria-label', `Окно показа: ${statusText(view)}`);
+    this.last.setAttribute('aria-label', t.pult.window(statusText(view)));
   }
 
   /** The picture of the last delivered frame; a new one is also the sign that it arrived. */

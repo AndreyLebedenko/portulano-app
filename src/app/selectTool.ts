@@ -7,6 +7,7 @@
 // the left/right handles: its width is set by the user, its height follows the
 // content (a narrower block may get taller — refused at the page ceiling).
 
+import { t as words } from '../i18n';
 import type { InputPoint } from '../input/types';
 import { deleteBlock, moveBlock, resizeBlock, resizeShiftsContent } from '../model/edits';
 import type { CanvasEdit, History } from '../model/history';
@@ -100,12 +101,12 @@ class BlockDrag implements PenGesture {
       return;
     }
     if (this.obj.broken && resizeShiftsContent(this.obj, this.rect)) {
-      h.toast('Блок не прочитался: его левую и верхнюю границу менять нельзя');
+      h.toast(words.refuse.brokenEdges);
       h.redrawMain();
       return;
     }
     if (this.obj.kind === 'text' && !canPlace(this.others, this.rect)) {
-      h.toast(`Так нельзя: текст станет выше, а страница не больше ${h.ceilingText}`);
+      h.toast(words.refuse.taller(h.ceilingText));
       h.redrawMain();
       return;
     }
@@ -133,16 +134,16 @@ export class SelectTool {
     actions?: SelectActions,
   ) {
     const mk = (label: string, name: IconName, onClick: () => void) => void bar.appendChild(iconButton(label, name, onClick));
-    mk('Фокус', 'focus', () => {
+    mk(words.tools.focus, 'focus', () => {
       const o = this._selected;
       if (o) host.enterFocus(o);
     });
     if (actions) {
-      mk('Копировать', 'copy', () => actions.copy());
-      mk('Вырезать', 'cut', () => actions.cut());
-      mk('Дублировать', 'duplicate', () => actions.duplicate());
+      mk(words.tools.copy, 'copy', () => actions.copy());
+      mk(words.tools.cut, 'cut', () => actions.cut());
+      mk(words.tools.duplicate, 'duplicate', () => actions.duplicate());
     }
-    mk('Удалить', 'delete', () => this.deleteSelected());
+    mk(words.tools.delete, 'delete', () => this.deleteSelected());
   }
 
   get selected(): Block | null {

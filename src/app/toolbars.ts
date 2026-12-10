@@ -15,8 +15,9 @@
 // word): "Клавиатура" (step 3.5), "Копировать", "Вырезать", "Дублировать" and "Удалить слово" while a word is
 // selected (step 10.3), "Вставить" while the clipboard holds a word.
 //
-// "Меню": "Показать" and "Диагностика".
+// "Меню": "Показать", "Диагностика" and the other language, named in itself (the words are in i18n/).
 
+import { dictionaries, lang, t } from '../i18n';
 import { crumbLabel, type Crumb, type Breadcrumbs } from '../view/breadcrumbs';
 import { placeColumn } from '../view/layout';
 import { icon, iconButton, type IconName } from './icons';
@@ -74,9 +75,9 @@ export interface ToolActions {
   show: () => void;
   /** "Диагностика" of the menu. */
   diagnostics: () => void;
+  /** The other language, the last item of the menu. */
+  language: () => void;
 }
-
-const COLOR_NAMES = ['Чёрный', 'Синий', 'Красный', 'Зелёный'];
 
 /** Diameter of the dot of "Стиль пера" for a pen width, px. */
 const styleDot = (width: number) => width * 2 + 8;
@@ -139,11 +140,11 @@ export class Toolbars {
     };
 
     // the column
-    add(column, iconButton('Меню', 'menu', () => (this.menuOpen ? this.closeMenu() : this.openMenu())));
-    this.select = tool(column, 'Выбор', 'select', () => s.pageTool === 'select', () => (s.pageTool = 'select'));
-    this.exit = add(column, iconButton('Выйти из фокуса', 'exit', actions.exit, 'hidden'));
-    this.history = { undo: add(column, iconButton('Отменить', 'undo', actions.undo)), redo: add(column, iconButton('Повторить', 'redo', actions.redo)) };
-    this.paste = add(column, iconButton('Вставить', 'paste', actions.paste, 'keep-slot hidden')); // shown by update
+    add(column, iconButton(t.tools.menu, 'menu', () => (this.menuOpen ? this.closeMenu() : this.openMenu())));
+    this.select = tool(column, t.tools.select, 'select', () => s.pageTool === 'select', () => (s.pageTool = 'select'));
+    this.exit = add(column, iconButton(t.tools.exitFocus, 'exit', actions.exit, 'hidden'));
+    this.history = { undo: add(column, iconButton(t.tools.undo, 'undo', actions.undo)), redo: add(column, iconButton(t.tools.redo, 'redo', actions.redo)) };
+    this.paste = add(column, iconButton(t.tools.paste, 'paste', actions.paste, 'keep-slot hidden')); // shown by update
 
     // the bottom panels
     /** A group of a bottom panel: it wraps as a whole, a wide gap stands between the groups (style.css). */
@@ -155,19 +156,19 @@ export class Toolbars {
     };
     const pens = group(pagebar);
     const blocks = group(pagebar);
-    const styleButton = (bar: HTMLElement) => void this.styleButtons.push(add(bar, iconButton('Стиль пера', null, () => this.toggleStyle())));
-    const selectAllButton = (bar: HTMLElement) => add(bar, iconButton('Выделить всё', 'selectAll', actions.selectAll, 'hidden')); // shown by update
-    tool(pens, 'Быстрое перо', 'pen', () => s.pageTool === 'quickPen', () => (s.pageTool = 'quickPen'));
+    const styleButton = (bar: HTMLElement) => void this.styleButtons.push(add(bar, iconButton(t.tools.penStyle, null, () => this.toggleStyle())));
+    const selectAllButton = (bar: HTMLElement) => add(bar, iconButton(t.tools.selectAll, 'selectAll', actions.selectAll, 'hidden')); // shown by update
+    tool(pens, t.tools.quickPen, 'pen', () => s.pageTool === 'quickPen', () => (s.pageTool = 'quickPen'));
     styleButton(pens);
-    tool(pens, 'Ластик', 'eraser', () => s.pageTool === 'eraser', () => (s.pageTool = 'eraser'));
-    tool(pens, 'Лассо', 'lasso', () => s.pageTool === 'lasso', () => (s.pageTool = 'lasso'));
+    tool(pens, t.tools.eraser, 'eraser', () => s.pageTool === 'eraser', () => (s.pageTool = 'eraser'));
+    tool(pens, t.tools.lasso, 'lasso', () => s.pageTool === 'lasso', () => (s.pageTool = 'lasso'));
     this.selectAllPage = selectAllButton(pens);
-    tool(blocks, 'Новый canvas', 'newCanvas', () => s.pageTool === 'newCanvas', () => (s.pageTool = 'newCanvas'));
-    tool(blocks, 'Новый текст', 'newText', () => s.pageTool === 'newText', () => (s.pageTool = 'newText'));
-    tool(penbar, 'Перо', 'pen', () => s.focusTool === 'pen', () => (s.focusTool = 'pen'));
+    tool(blocks, t.tools.newCanvas, 'newCanvas', () => s.pageTool === 'newCanvas', () => (s.pageTool = 'newCanvas'));
+    tool(blocks, t.tools.newText, 'newText', () => s.pageTool === 'newText', () => (s.pageTool = 'newText'));
+    tool(penbar, t.tools.pen, 'pen', () => s.focusTool === 'pen', () => (s.focusTool = 'pen'));
     styleButton(penbar);
-    tool(penbar, 'Ластик', 'eraser', () => s.focusTool === 'eraser', () => (s.focusTool = 'eraser'));
-    tool(penbar, 'Лассо', 'lasso', () => s.focusTool === 'lasso', () => (s.focusTool = 'lasso'));
+    tool(penbar, t.tools.eraser, 'eraser', () => s.focusTool === 'eraser', () => (s.focusTool = 'eraser'));
+    tool(penbar, t.tools.lasso, 'lasso', () => s.focusTool === 'lasso', () => (s.focusTool = 'lasso'));
     this.selectAllPen = selectAllButton(penbar);
 
     // the style panel
@@ -185,27 +186,27 @@ export class Toolbars {
       changed();
     };
     for (const w of WIDTHS_PX) {
-      const el = iconButton(`Толщина ${w}`, null, pick(() => (s.annWidth = w), () => (s.focusWidth = w)), 'width');
+      const el = iconButton(t.tools.width(w), null, pick(() => (s.annWidth = w), () => (s.focusWidth = w)), 'width');
       el.innerHTML = `<span class="dot" style="width:${w + 4}px;height:${w + 4}px"></span>`;
       choice(el, () => this.penStyle().width === w);
     }
     COLORS.forEach((c, i) => {
-      const el = iconButton(COLOR_NAMES[i]!, null, pick(() => (s.annColor = c), () => (s.focusColor = c)), 'color');
+      const el = iconButton(t.tools.colors[i]!, null, pick(() => (s.annColor = c), () => (s.focusColor = c)), 'color');
       el.setAttribute('style', `background:${colorHex(c)}`);
       choice(el, () => this.penStyle().color === c);
     });
 
     // the text panel
-    this.keyboard = add(textbar, iconButton('Клавиатура', 'keyboard', actions.keyboard));
+    this.keyboard = add(textbar, iconButton(t.tools.keyboard, 'keyboard', actions.keyboard));
     // A mouse press on the panel must not take the focus from the keyboard field (touch never does).
     textbar.addEventListener('mousedown', (e) => e.preventDefault());
     this.wordButtons = [
-      add(textbar, iconButton('Копировать', 'copy', actions.copy)),
-      add(textbar, iconButton('Вырезать', 'cut', actions.cut)),
-      add(textbar, iconButton('Дублировать', 'duplicate', actions.duplicate)),
+      add(textbar, iconButton(t.tools.copy, 'copy', actions.copy)),
+      add(textbar, iconButton(t.tools.cut, 'cut', actions.cut)),
+      add(textbar, iconButton(t.tools.duplicate, 'duplicate', actions.duplicate)),
     ];
-    this.deleteWord = add(textbar, iconButton('Удалить слово', 'delete', actions.deleteWord));
-    this.pasteWord = add(textbar, iconButton('Вставить', 'paste', actions.paste, 'hidden'));
+    this.deleteWord = add(textbar, iconButton(t.tools.deleteWord, 'delete', actions.deleteWord));
+    this.pasteWord = add(textbar, iconButton(t.tools.paste, 'paste', actions.paste, 'hidden'));
 
     // the menu
     const item = (label: string, name: IconName, onClick: () => void) => {
@@ -215,10 +216,13 @@ export class Toolbars {
       });
       el.className = 'item';
       el.innerHTML = `${icon(name)}<span>${label}</span>`;
-      add(menu, el);
+      return add(menu, el);
     };
-    item('Показать', 'show', actions.show);
-    item('Диагностика', 'diagnostics', actions.diagnostics);
+    item(t.tools.show, 'show', actions.show);
+    item(t.tools.diagnostics, 'diagnostics', actions.diagnostics);
+    // Named in the language it switches to: readable by one who cannot read the current one.
+    const other = lang === 'ru' ? 'en' : 'ru';
+    item(dictionaries[other].selfName, 'language', actions.language).lang = other;
     backdrop.addEventListener('pointerdown', () => this.closeMenu());
   }
 

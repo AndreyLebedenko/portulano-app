@@ -7,6 +7,8 @@
 // reloads once with the new shell. Nothing is applied in the middle of work. User data
 // (IndexedDB) is not touched by the update.
 
+import { t } from '../i18n';
+
 export const SW_URL = './sw.js';
 /** sessionStorage key: when this tab last reloaded for an update (ms), against reload loops. */
 export const RELOADED_KEY = 'whiteboard-sw-reloaded';
@@ -129,24 +131,10 @@ export async function requestPersistence(s: StorageLike | undefined): Promise<bo
   return s.persisted();
 }
 
-const SW_TEXT: Record<SwMode, string> = {
-  insecure: 'нет — страница открыта не по HTTPS, без сети не запустится',
-  unsupported: 'нет — браузер не поддерживает Service Worker',
-  dev: 'нет — режим разработки (npm run dev)',
-  registering: 'регистрируется…',
-  active: 'да, оболочка в кэше',
-  error: 'ошибка',
-};
-
 export function shellDiagLines(version: string, s: ShellStatus, standalone: boolean): string[] {
-  const lines = [
-    `Версия: ${version}`,
-    `Офлайн (Service Worker): ${SW_TEXT[s.sw]}${s.error ? `: ${s.error}` : ''}`,
-  ];
-  if (s.updateWaiting) lines.push('Доступна новая версия — применится при перезапуске');
-  lines.push(
-    `Постоянное хранилище: ${s.persisted === null ? 'API нет' : s.persisted ? 'да' : 'нет (браузер может удалить данные)'}`,
-    `Запуск: ${standalone ? 'установленное приложение' : 'вкладка браузера'}`,
-  );
+  const words: Record<SwMode, string> = t.shell.sw;
+  const lines = [t.shell.version(version), t.shell.offline(words[s.sw], s.error)];
+  if (s.updateWaiting) lines.push(t.shell.updateWaiting);
+  lines.push(t.shell.storage(s.persisted), t.shell.launch(standalone));
   return lines;
 }

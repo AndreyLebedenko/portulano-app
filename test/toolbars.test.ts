@@ -243,7 +243,7 @@ describe('"Меню"', () => {
   const button = (r: Rig) => by(r.column, 'Меню');
   const open = (r: Rig) => [shown(r.menu), shown(r.backdrop)];
 
-  it('opens a list of pictograms with labels: "Показать" and "Диагностика", the same in every mode', () => {
+  it('opens a list of pictograms with labels: "Показать", "Диагностика" and "English", the same in every mode', () => {
     const r = panelsRig();
     update(r, 'page');
     expect(open(r)).toEqual([false, false]);
@@ -257,7 +257,7 @@ describe('"Меню"', () => {
         expect(open(r)).toEqual([false, false]); // a change of mode closes it
         button(r).click();
       }
-      expect(shownTitles(r.menu)).toEqual(['Показать', 'Диагностика']);
+      expect(shownTitles(r.menu)).toEqual(['Показать', 'Диагностика', 'English']);
     }
   });
 

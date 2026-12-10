@@ -5,6 +5,7 @@
 // draws what it says and passes the taps back.
 // Needs a browser; checked on a real device (README, К-19).
 
+import { t } from '../i18n';
 import { browserQueueEnv } from './frameQueue';
 import { iconButton, type IconName } from './icons';
 import { drawQr, encodeQr } from './qr';
@@ -69,8 +70,7 @@ export class ShowUi implements ShowUiPort {
   }
 
   confirmEnd(queued: number): boolean {
-    const tail = queued > 0 ? ` Ещё не отправлено кадров: ${queued}, они пропадут.` : '';
-    return confirm(`Завершить показ? Реле удалит все кадры, и зрители потеряют ленту. Отменить нельзя.${tail}`);
+    return confirm(t.show.confirmEnd(queued));
   }
 
   // ---------- menu ----------
@@ -128,16 +128,8 @@ export class ShowUi implements ShowUiPort {
     return new Promise((resolve) => {
       const backdrop = el('div', 'overlay-backdrop dim');
       const box = el('form', 'key-dialog');
-      box.append(el('div', 'key-title', 'Ключ владельца реле'));
-      box.append(
-        el(
-          'div',
-          'key-text',
-          retry
-            ? 'Реле не приняло ключ. Вставьте его ещё раз (возможно, ключ сменили).'
-            : 'Вставьте ключ один раз: он сохранится на этом устройстве, и больше его спрашивать не будут.',
-        ),
-      );
+      box.append(el('div', 'key-title', t.show.keyTitle));
+      box.append(el('div', 'key-text', retry ? t.show.keyRetry : t.show.keyAsk));
       const input = el('input');
       input.type = 'password';
       input.name = 'relay-owner-key';
@@ -145,11 +137,11 @@ export class ShowUi implements ShowUiPort {
       input.setAttribute('autocapitalize', 'off');
       input.setAttribute('autocorrect', 'off');
       input.spellcheck = false;
-      input.setAttribute('aria-label', 'Ключ владельца реле');
+      input.setAttribute('aria-label', t.show.keyTitle);
       const row = el('div', 'key-row');
-      const ok = iconButton('Начать показ', 'startShow', () => {}, 'primary'); // a tap submits the form
+      const ok = iconButton(t.show.start, 'startShow', () => {}, 'primary'); // a tap submits the form
       ok.type = 'submit';
-      const cancel = iconButton('Отмена', 'close', () => close(null));
+      const cancel = iconButton(t.show.cancel, 'close', () => close(null));
       cancel.type = 'button';
       row.append(ok, cancel);
       box.append(input, row);
@@ -177,7 +169,7 @@ export class ShowUi implements ShowUiPort {
     try {
       qr = encodeQr(link);
     } catch {
-      this.p.toast('Ссылка слишком длинная для QR-кода: скопируйте её');
+      this.p.toast(t.show.qrTooLong);
       return;
     }
     const screen = el('div', 'qr-screen');
@@ -190,7 +182,7 @@ export class ShowUi implements ShowUiPort {
     canvas.style.height = `${side}px`;
     const ctx = canvas.getContext('2d');
     if (ctx) drawQr(ctx, qr, canvas.width);
-    screen.append(canvas, el('div', 'qr-link', link), el('div', 'qr-hint', 'Нажмите, чтобы закрыть'));
+    screen.append(canvas, el('div', 'qr-link', link), el('div', 'qr-hint', t.show.qrClose));
     const close = () => {
       screen.remove();
       document.removeEventListener('keydown', onKey);

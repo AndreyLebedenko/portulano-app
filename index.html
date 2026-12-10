@@ -1,5 +1,6 @@
 <!doctype html>
-<html lang="ru">
+<!-- No words here: the language is picked at the start and the app puts them in (src/app/localize.ts). -->
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta
@@ -9,12 +10,12 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-    <meta name="apple-mobile-web-app-title" content="Whiteboard" />
+    <meta name="apple-mobile-web-app-title" content="Portulano" />
     <meta name="theme-color" content="#e9ecf1" />
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="apple-touch-icon" href="icon-180.png" />
     <link rel="icon" href="icon-192.png" />
-    <title>Whiteboard — прототип</title>
+    <title>Portulano</title>
   </head>
   <body>
     <!-- Work area: the only element that receives pen/touch input. The only input field is the hidden keyboard field of a text block (#kbfield, created by keyboardInput.ts). -->
@@ -35,28 +36,28 @@
     <!-- The column at the right edge (step 11): its buttons are made by toolbars.ts. -->
     <div id="column"></div>
     <canvas id="minimap" class="hidden"></canvas>
-    <div id="hint">Загрузка…</div>
+    <div id="hint">…</div>
     <div id="toast" class="hidden"></div>
 
     <div id="menu-backdrop" class="overlay-backdrop hidden"></div>
     <div id="menu" class="tool-menu hidden"></div>
 
     <div id="diag" class="hidden">
-      <button id="diag-close" class="icon" title="Закрыть диагностику" aria-label="Закрыть диагностику">×</button>
+      <button id="diag-close" class="icon">×</button>
       <pre id="diag-text"></pre>
       <div class="row">
-        <button id="check-save">Проверить сохранение</button>
-        <button id="clear-data">Очистить данные</button>
+        <button id="check-save"></button>
+        <button id="clear-data"></button>
       </div>
       <div class="row">
-        <button id="test-page">Открыть тестовую страницу К-5</button>
+        <button id="test-page"></button>
       </div>
       <div class="row">
-        <button id="forget-key" title="Реле снова спросит ключ при «Начать показ»">Забыть ключ реле</button>
+        <button id="forget-key"></button>
       </div>
       <div class="row">
-        <button id="export-page">Выгрузить .wbpage</button>
-        <button id="import-page">Загрузить .wbpage</button>
+        <button id="export-page"></button>
+        <button id="import-page"></button>
       </div>
       <pre id="check-result"></pre>
     </div>

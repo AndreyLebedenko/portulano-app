@@ -7,6 +7,7 @@
 //   thumb.png             — optional preview of the page, derived, ignored on read.
 // Unknown files and unknown manifest fields are ignored on read.
 
+import { t } from '../i18n';
 import { encodeInk } from '../ink/codec';
 import { encodeFlow, flowKey, isFlowKey } from '../model/flowFormat';
 import { ANNOTATIONS_KEY, SCHEMA_VERSION, parseManifest, type PageManifest, type StoredPage } from '../model/page';
@@ -54,43 +55,43 @@ export async function readWbpage(bytes: Uint8Array): Promise<StoredPage> {
   try {
     files = await readZip(bytes);
   } catch (e) {
-    throw new WbpageError(e instanceof ZipError ? e.message : `не удалось прочитать архив: ${String(e)}`);
+    throw new WbpageError(e instanceof ZipError ? e.message : t.wbpage.unreadable(String(e)));
   }
   const mf = files.get(MANIFEST_FILE);
-  if (!mf) throw new WbpageError(`в архиве нет ${MANIFEST_FILE}`);
+  if (!mf) throw new WbpageError(t.wbpage.noManifest(MANIFEST_FILE));
   let json: string;
   let raw: unknown;
   try {
     json = new TextDecoder('utf-8', { fatal: true }).decode(mf);
     raw = JSON.parse(json);
   } catch (e) {
-    throw new WbpageError(`${MANIFEST_FILE} — не JSON: ${String(e)}`);
+    throw new WbpageError(t.wbpage.notJson(MANIFEST_FILE, String(e)));
   }
   const version = (raw as { schemaVersion?: unknown } | null)?.schemaVersion;
   if (typeof version === 'number' && Number.isInteger(version) && version > SCHEMA_VERSION) {
-    throw new WbpageError(`файл записан более новой версией формата (схема ${version}), поддерживается схема ${SCHEMA_VERSION}`);
+    throw new WbpageError(t.wbpage.newer(version, SCHEMA_VERSION));
   }
   let manifest: PageManifest;
   try {
     manifest = parseManifest(json);
   } catch (e) {
-    throw new WbpageError(`${MANIFEST_FILE} не соответствует схеме: ${e instanceof Error ? e.message : String(e)}`);
+    throw new WbpageError(t.wbpage.badSchema(MANIFEST_FILE, e instanceof Error ? e.message : String(e)));
   }
-  if (manifest.objects.some((r) => r.id === ANNOTATIONS_KEY)) throw new WbpageError(`id объекта "${ANNOTATIONS_KEY}" зарезервирован`);
+  if (manifest.objects.some((r) => r.id === ANNOTATIONS_KEY)) throw new WbpageError(t.wbpage.reservedId(ANNOTATIONS_KEY));
   const flowLike = manifest.objects.find((r) => isFlowKey(r.id));
-  if (flowLike) throw new WbpageError(`id объекта "${flowLike.id}" недопустим: окончание .flow зарезервировано`);
+  if (flowLike) throw new WbpageError(t.wbpage.flowId(flowLike.id));
   const inks = new Map<string, Uint8Array>();
   const ann = files.get(manifest.annotationsRef);
-  if (!ann) throw new WbpageError(`в архиве нет файла аннотаций ${manifest.annotationsRef}`);
+  if (!ann) throw new WbpageError(t.wbpage.noAnnotations(manifest.annotationsRef));
   inks.set(ANNOTATIONS_KEY, ann);
   for (const r of manifest.objects) {
     const ink = files.get(r.inkRef);
     if (ink) inks.set(r.id, ink);
-    else if (r.deletedAt === undefined) throw new WbpageError(`в архиве нет файла ${r.inkRef} объекта ${r.id}`);
+    else if (r.deletedAt === undefined) throw new WbpageError(t.wbpage.noFile(r.inkRef, r.id));
     if (r.flowRef === undefined) continue;
     const flow = files.get(r.flowRef);
     if (flow) inks.set(flowKey(r.id), flow);
-    else if (r.deletedAt === undefined) throw new WbpageError(`в архиве нет файла ${r.flowRef} объекта ${r.id}`);
+    else if (r.deletedAt === undefined) throw new WbpageError(t.wbpage.noFile(r.flowRef, r.id));
   }
   return { manifest, inks };
 }

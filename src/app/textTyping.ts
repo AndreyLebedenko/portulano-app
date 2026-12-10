@@ -12,6 +12,7 @@
 // deletion of the word is recorded at once (one step, no draft is left), and the next press acts on the
 // word before the cursor. A word being typed right now (not in the history yet) just loses its letter.
 
+import { t } from '../i18n';
 import { deleteWord, insertWords, replaceWithWords, type FlowEdit } from '../model/edits';
 import type { Command } from '../model/history';
 import type { Page } from '../model/page';
@@ -72,7 +73,7 @@ export class Typing {
     const obj = this.ctx.block();
     if (!obj) return;
     if (obj.broken) {
-      if (raw.trim() !== '') this.ctx.toast('Блок не прочитался и открыт только для просмотра');
+      if (raw.trim() !== '') this.ctx.toast(t.refuse.blockReadOnly);
       return;
     }
     if (composing) return this.setText(obj, raw);
@@ -156,7 +157,7 @@ export class Typing {
       refused = !cmd;
     }
     if (refused) {
-      this.ctx.toast(`Слово «${st.text}» не вставлено: страница не больше ${this.ctx.ceilingText()}`);
+      this.ctx.toast(t.refuse.typedNotInserted(st.text, this.ctx.ceilingText()));
     } else if (cursor !== null) {
       this.ctx.moveTo(cursor);
       if (cmd) this.ctx.record(cmd, obj);

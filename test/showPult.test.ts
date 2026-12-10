@@ -6,10 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HOLD_MS, HoldGesture, type HoldSource } from '../src/app/holdGesture';
 import { icon } from '../src/app/icons';
 import type { ShowView } from '../src/app/showControl';
-import { DONE_MS, HOLD_HINT, LEAVE_SLOP_PX, ShowPult } from '../src/app/showPult';
+import { DONE_MS, LEAVE_SLOP_PX, ShowPult } from '../src/app/showPult';
 import { PalmRejector, TOUCH_AFTER_PEN_MS } from '../src/input/palmRejection';
 import { fakeNode, shown, type FakeNode } from './helpers/fakePanels';
 import { png } from './helpers/fakeShow';
+
+const HOLD_HINT = 'Удерживайте, чтобы отправить кадр';
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => {

@@ -19,6 +19,7 @@
 // A failure (no API, refused, the picture could not be made) never reaches the author: the application
 // clipboard works without it; the reason goes to the diagnostics line.
 
+import { t } from '../i18n';
 import { canvasItemKind, groupsRect, type ItemGroup } from '../model/canvasItems';
 import { CANVAS_BG } from '../model/canvasObject';
 import type { PageObject } from '../model/pageObject';
@@ -46,7 +47,7 @@ export async function blockPng(obj: PageObject, env: SnapshotEnv = domEnv): Prom
   let painted: Promise<Blob | null>;
   try {
     const ctx = canvas.getContext('2d', { alpha: false });
-    if (!ctx) throw new Error('не удалось создать холст для картинки блока');
+    if (!ctx) throw new Error(t.clipboard.noBlockSurface);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     obj.render(ctx, { cam: { x: -b.x * scale, y: -b.y * scale, scale }, clip: { x: 0, y: 0, w: width, h: height }, mode: 'vector' });
     painted = new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
@@ -57,7 +58,7 @@ export async function blockPng(obj: PageObject, env: SnapshotEnv = domEnv): Prom
   }
   try {
     const blob = await painted;
-    if (!blob) throw new Error('браузер не смог закодировать блок в PNG');
+    if (!blob) throw new Error(t.clipboard.noBlockPng);
     return { blob, width, height };
   } finally {
     canvas.width = 0; // Safari keeps canvas memory until the canvas is shrunk
@@ -82,13 +83,13 @@ export function itemsPngSize(w: number, h: number, screenScale: number): { width
 /** The items alone (no canvas around them) as a PNG on white. The items are drawn at once (before the first await). */
 export async function itemsPng(groups: readonly ItemGroup[], screenScale: number, env: SnapshotEnv = domEnv): Promise<{ blob: Blob; width: number; height: number }> {
   const r = groupsRect(groups);
-  if (!r) throw new Error('нечего рисовать: у выделенного нет границ');
+  if (!r) throw new Error(t.clipboard.noBounds);
   const { width, height, scale } = itemsPngSize(r.w, r.h, screenScale);
   const canvas = env.createCanvas(width, height);
   let painted: Promise<Blob | null>;
   try {
     const ctx = canvas.getContext('2d', { alpha: false });
-    if (!ctx) throw new Error('не удалось создать холст для картинки выделенного');
+    if (!ctx) throw new Error(t.clipboard.noItemsSurface);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = CANVAS_BG;
     ctx.fillRect(0, 0, width, height);
@@ -102,7 +103,7 @@ export async function itemsPng(groups: readonly ItemGroup[], screenScale: number
   }
   try {
     const blob = await painted;
-    if (!blob) throw new Error('браузер не смог закодировать выделенное в PNG');
+    if (!blob) throw new Error(t.clipboard.noItemsPng);
     return { blob, width, height };
   } finally {
     canvas.width = 0;
@@ -123,7 +124,7 @@ export function wordsPlainText(items: readonly FlowItem[]): string | null {
  * The words are drawn at once (before the first await).
  */
 export async function wordsPng(items: readonly FlowItem[], widthOf: (it: FlowItem) => number, env: SnapshotEnv = domEnv): Promise<{ blob: Blob; width: number; height: number }> {
-  if (items.length === 0) throw new Error('нечего рисовать: нет слов');
+  if (items.length === 0) throw new Error(t.clipboard.noWords);
   const widths = items.map(widthOf);
   const total = widths.reduce((a, b) => a + b, 0) + SPACE_WIDTH * (items.length - 1);
   const { width, height, scale } = itemsPngSize(total, LINE_HEIGHT, 1);
@@ -131,7 +132,7 @@ export async function wordsPng(items: readonly FlowItem[], widthOf: (it: FlowIte
   let painted: Promise<Blob | null>;
   try {
     const ctx = canvas.getContext('2d', { alpha: false });
-    if (!ctx) throw new Error('не удалось создать холст для картинки слова');
+    if (!ctx) throw new Error(t.clipboard.noWordSurface);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = CANVAS_BG;
     ctx.fillRect(0, 0, width, height);
@@ -163,7 +164,7 @@ export async function wordsPng(items: readonly FlowItem[], widthOf: (it: FlowIte
   }
   try {
     const blob = await painted;
-    if (!blob) throw new Error('браузер не смог закодировать слово в PNG');
+    if (!blob) throw new Error(t.clipboard.noWordPng);
     return { blob, width, height };
   } finally {
     canvas.width = 0;
@@ -194,7 +195,7 @@ export type SystemCopy = { ok: true; width: number; height: number; bytes: numbe
  * before any await. Never rejects; the result says what happened.
  */
 export function copyToSystem(picture: () => Promise<{ blob: Blob; width: number; height: number }>, env: SystemClipboardEnv | null, text: string | null = null): Promise<SystemCopy> {
-  if (!env?.write) return Promise.resolve({ ok: false, reason: 'в этом браузере нет записи в системный буфер' });
+  if (!env?.write) return Promise.resolve({ ok: false, reason: t.clipboard.noApi });
   let size = { width: 0, height: 0, bytes: 0 };
   try {
     const png = picture().then((p) => {

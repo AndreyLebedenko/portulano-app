@@ -3,6 +3,7 @@
 // for both, and no code outside this file knows which kinds exist (Р-6.5, Р-10.1). A new
 // kind of object is added by registering its reviver here, nothing else changes.
 
+import { t } from '../i18n';
 import { decodeInk } from '../ink/codec';
 import type { Stroke } from '../ink/stroke';
 import { CanvasObject } from './canvasObject';
@@ -61,7 +62,7 @@ registerObjectKind('canvas', (r, blobs, env) => {
       strokes = env.decode(blobs.ink);
     } catch (e) {
       broken = String(e);
-      env.errors.push(`Блок ${r.id}: не удалось прочитать .ink (${broken})`);
+      env.errors.push(t.page.blockInkBroken(r.id, broken));
     }
   }
   const init = { id: r.id, bounds: r.bounds, z: r.z, updatedAt: r.updatedAt, strokes, encoded: blobs.ink, broken };
@@ -80,7 +81,7 @@ registerObjectKind('text', (r, blobs, env) => {
     const items = parseFlow(blobs.flow ?? new Uint8Array(), blobs.ink ? env.decode(blobs.ink) : []);
     return new TextObject({ ...init, items }, env.clock, env.measure);
   } catch (e) {
-    env.errors.push(`Текстовый блок ${r.id}: не удалось прочитать содержимое (${String(e)})`);
+    env.errors.push(t.page.textBroken(r.id, String(e)));
     return new TextObject({ ...init, broken: String(e) }, env.clock, env.measure);
   }
 });

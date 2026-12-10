@@ -2,7 +2,7 @@
 //
 //   npm run deploy              build, clone the site repository into a temporary
 //                               directory OUTSIDE the project, replace its files with the
-//                               build (+ .nojekyll), commit and push to `main`.
+//                               build (+ .nojekyll and README.md), commit and push to `main`.
 //   npm run deploy -- --dry-run build and prepare the publish directory only: no clone,
 //   npm run deploy --dry-run    no commit, no push. The directory is kept and printed.
 //
@@ -10,8 +10,13 @@
 // repository is never written to: in it only `git rev-parse` / `git diff --quiet`
 // run (build version, read-only).
 //
+// README.md of the site is the project's one without the parts for developers (the source repository is
+// closed): everything between <!-- private:start --> and <!-- private:end -->.
+//
 // Safety (after deploy e4a9163 published a new JS with the previous index.html):
 //  - the build is checked first: index.html and sw.js refer only to files of the build;
+//  - README.md: the marks come in pairs, no relative link to a file that is not published, and it is not
+//    precached by the Service Worker;
 //  - the site clone has core.autocrlf=false (bytes are published exactly) and its index is
 //    rebuilt from scratch (`git rm --cached` + `git add --all`), so no stat cache decides
 //    what changed;
@@ -58,9 +63,56 @@ function emptyExceptGit(dir) {
   for (const e of fs.readdirSync(dir)) if (e !== '.git') fs.rmSync(path.join(dir, e), { recursive: true, force: true });
 }
 
+/**
+ * The README without its private parts, with LF line ends. A mark without its pair, or a comment that speaks of
+ * "private" and is not one of the two marks (a typo would publish what it meant to hide), is an error.
+ */
+function publicReadme(source) {
+  const text = source.replace(/\r\n/g, '\n');
+  const lineOf = (i) => text.slice(0, i).split('\n').length;
+  let kept = '';
+  let from = 0;
+  let open = -1;
+  for (const m of text.matchAll(/<!--[\s\S]*?-->/g)) {
+    if (!/private/i.test(m[0])) continue;
+    const kind = /^<!-- private:(start|end) -->$/.exec(m[0])?.[1];
+    if (!kind) throw new Error(`README line ${lineOf(m.index)}: not a mark of a private part: ${m[0].split('\n')[0]}`);
+    if ((kind === 'start') !== open < 0) throw new Error(`README line ${lineOf(m.index)}: ${m[0]} without its pair`);
+    if (kind === 'start') {
+      open = m.index;
+      continue;
+    }
+    const end = m.index + m[0].length;
+    // Marks on lines of their own take their line ends with them.
+    const wholeLines = (open === 0 || text[open - 1] === '\n') && text[end] === '\n';
+    kept += text.slice(from, open);
+    from = wholeLines ? end + 1 : end;
+    open = -1;
+  }
+  if (open >= 0) throw new Error(`README line ${lineOf(open)}: <!-- private:start --> without its pair`);
+  const result = `${(kept + text.slice(from)).trimEnd()}\n`;
+  if (/<!--\s*private/i.test(result)) throw new Error('README has a mark of a private part that is not closed');
+  return result;
+}
+
+/** Targets of the links of a Markdown text: inline, reference definitions and HTML attributes. */
+function linksOf(markdown) {
+  const found = markdown.matchAll(/\]\(\s*(<[^>]*>|[^()\s]+)|^ {0,3}\[(?!\^)[^\]]+\]:\s*(<[^>]*>|\S+)|\b(?:href|src)\s*=\s*["']([^"']*)["']/gm);
+  return [...found].map((m) => (m[1] ?? m[2] ?? m[3]).replace(/^<|>$/g, ''));
+}
+
+/** Relative links of the README must lead to published files; anchors and addresses with a scheme are free. */
+function checkReadme(siteDir) {
+  const published = new Set(listFiles(siteDir));
+  const broken = linksOf(fs.readFileSync(path.join(siteDir, 'README.md'), 'utf8'))
+    .filter((u) => !/^(?:#|\/\/|[a-z][a-z0-9+.-]*:)/i.test(u))
+    .filter((u) => !published.has(u.split(/[?#]/)[0].replace(/^\.\//, '')));
+  if (broken.length) throw new Error(`README.md links to files that are not published: ${broken.join(', ')}`);
+}
+
 function check(siteDir) {
   // view.html: the page of viewers of a push presentation (step 9.3), a second page of the same build.
-  const must = ['index.html', 'view.html', '.nojekyll', 'sw.js', 'manifest.webmanifest'];
+  const must = ['index.html', 'view.html', '.nojekyll', 'sw.js', 'manifest.webmanifest', 'README.md'];
   for (const f of must) if (!fs.existsSync(path.join(siteDir, f))) throw new Error(`publish directory has no ${f}`);
   const exists = (rel) => fs.existsSync(path.join(siteDir, ...rel.split('/')));
   for (const page of ['index.html', 'view.html']) {
@@ -80,6 +132,9 @@ function check(siteDir) {
   const list = JSON.parse(precache[1]);
   const missingPre = list.filter((r) => !exists(r));
   if (missingPre.length) throw new Error(`sw.js precaches files missing from the build: ${missingPre.join(', ')}`);
+  // The README is for the readers of the site repository, not a file of the app.
+  if (list.includes('README.md')) throw new Error('sw.js precaches README.md');
+  checkReadme(siteDir);
   // The viewer page and its files are precached with the rest (the build lists every file); the worker lets its navigation through to the network.
   const m = JSON.parse(fs.readFileSync(path.join(siteDir, 'manifest.webmanifest'), 'utf8'));
   for (const u of [m.start_url, m.scope, ...m.icons.map((i) => i.src)]) {
@@ -119,6 +174,11 @@ const work = fs.mkdtempSync(path.join(os.tmpdir(), 'portulano-deploy-'));
 const buildDir = path.join(work, 'build');
 console.log(`Deploy ${dryRun ? '(dry run) ' : ''}→ ${repo} (${BRANCH})\nWork directory: ${work}`);
 
+// The README first: a bad mark stops the deploy before anything is built.
+//    --readme=<file>: another source (tests of this script).
+const readmeFile = args.find((a) => a.startsWith('--readme='))?.slice('--readme='.length) ?? path.join(ROOT, 'README.md');
+const readme = publicReadme(fs.readFileSync(readmeFile, 'utf8'));
+
 // 1. Build into the work directory (typecheck + vite build); the project's dist/ is not used.
 //    --build-dir=<dir>: publish a ready build instead (tests of this script).
 const readyBuild = args.find((a) => a.startsWith('--build-dir='))?.slice('--build-dir='.length);
@@ -146,6 +206,7 @@ if (dryRun) {
 }
 fs.cpSync(buildDir, siteDir, { recursive: true });
 fs.writeFileSync(path.join(siteDir, '.nojekyll'), '');
+fs.writeFileSync(path.join(siteDir, 'README.md'), readme);
 check(siteDir);
 
 const files = listFiles(siteDir).sort();

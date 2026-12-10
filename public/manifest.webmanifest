@@ -1,6 +1,6 @@
 {
-  "name": "Whiteboard — прототип canvas",
-  "short_name": "Whiteboard",
+  "name": "Portulano",
+  "short_name": "Portulano",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

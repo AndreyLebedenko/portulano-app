@@ -161,6 +161,8 @@ export async function readProtoDb(): Promise<Map<string, Uint8Array> | null> {
 export class SaveScheduler {
   private readonly pending = new Set<string>();
   private timer: ReturnType<typeof setTimeout> | null = null;
+  /** Writes started and not finished yet (`flush` waits for them too: before a restart nothing may be on its way). */
+  private readonly writing = new Set<Promise<void>>();
 
   constructor(
     private readonly delayMs: number,
@@ -183,9 +185,17 @@ export class SaveScheduler {
       clearTimeout(this.timer);
       this.timer = null;
     }
-    if (this.pending.size === 0) return;
-    const ids = new Set(this.pending);
-    this.pending.clear();
+    if (this.pending.size > 0) {
+      const ids = new Set(this.pending);
+      this.pending.clear();
+      const run = this.run(ids);
+      this.writing.add(run);
+      void run.finally(() => this.writing.delete(run));
+    }
+    await Promise.all(this.writing);
+  }
+
+  private async run(ids: ReadonlySet<string>): Promise<void> {
     try {
       await this.write(ids);
     } catch (e) {

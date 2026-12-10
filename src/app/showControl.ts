@@ -13,6 +13,7 @@
 //  - a frame that the relay refuses for good is not lost silently: a toast says which and why, and the
 //    frames behind it go on (what happens to each refusal is in `dropped`).
 
+import { t } from '../i18n';
 import { FrameQueue, QUEUE_MAX, type QueueEnv, type QueuedFrame } from './frameQueue';
 import { RelayError, SHOW_TTL_MS, type RelayClient } from './relayClient';
 import type { ShowStore, StoredShow } from './showStore';
@@ -95,32 +96,32 @@ export function viewerUrl(pageHref: string, showId: string): string {
 /** "3 отправлено" / "3 отправлено, 1 в очереди" / "нет связи, 3 отправлено, 2 в очереди". */
 export function statusText(v: Pick<ShowView, 'sent' | 'queued' | 'waiting'>): string {
   const parts: string[] = [];
-  if (v.waiting) parts.push('нет связи');
-  parts.push(`${v.sent} отправлено`);
-  if (v.queued > 0) parts.push(`${v.queued} в очереди`);
+  if (v.waiting) parts.push(t.show.offline);
+  parts.push(t.show.sent(v.sent));
+  if (v.queued > 0) parts.push(t.show.queued(v.queued));
   return parts.join(', ');
 }
 
 /** Wording of a failure for a toast. Only the kind and the status are used: never what was sent. */
 export function relayErrorText(e: unknown): string {
-  if (!(e instanceof RelayError)) return 'неизвестная ошибка';
+  if (!(e instanceof RelayError)) return t.show.unknownError;
   switch (e.kind) {
     case 'offline':
-      return 'нет связи с реле';
+      return t.show.relayOffline;
     case 'unauthorized':
-      return 'реле не приняло ключ владельца';
+      return t.show.relayUnauthorized;
     case 'forbidden':
-      return 'реле не приняло секрет показа';
+      return t.show.relayForbidden;
     case 'ended':
-      return 'показ уже завершён или истёк';
+      return t.show.relayEnded;
     case 'too_large':
-      return 'кадр больше предела реле';
+      return t.show.relayTooLarge;
     case 'too_many_frames':
-      return 'в показе уже наибольшее число кадров';
+      return t.show.relayTooMany;
     case 'not_configured':
-      return 'адрес реле не задан в сборке';
+      return t.show.relayNotConfigured;
     default:
-      return `реле ответило ошибкой${e.status ? ` ${e.status}` : ''}`;
+      return t.show.relayStatus(e.status);
   }
 }
 
@@ -179,11 +180,11 @@ export class ShowControl {
   diagLines(): string[] {
     const v = this.view();
     const lines = [
-      v.live ? `Показ: идёт, ${statusText(v)}${this.droppedCount ? `; не отправлено: ${this.droppedCount}` : ''}` : 'Показ: нет',
-      `Ключ владельца реле: ${this.ownerKey ? 'задан' : 'не задан'}`,
+      v.live ? t.show.diagLive(statusText(v), this.droppedCount) : t.show.diagNone,
+      t.show.diagKey(!!this.ownerKey),
     ];
     if (this.last) {
-      lines.push(`Последний кадр на реле: №${this.last.n}, от нажатия до ответа реле ${Math.round(this.last.ms)} мс${this.last.attempts > 1 ? ` (попыток ${this.last.attempts})` : ''}`);
+      lines.push(t.show.diagLast(this.last.n, Math.round(this.last.ms), this.last.attempts));
     }
     return lines;
   }
@@ -194,7 +195,7 @@ export class ShowControl {
     } catch {
       if (!this.persistWarned) {
         this.persistWarned = true;
-        this.d.ui.toast('Показ не сохраняется на устройстве: после перезапуска приложения он пропадёт');
+        this.d.ui.toast(t.show.notPersisted);
       }
     }
   }
@@ -210,6 +211,25 @@ export class ShowControl {
     await this.saveShow();
   }
 
+  // ---------- before the app restarts itself ----------
+
+  /**
+   * For a restart the app asks for itself (switching the language): 'busy' while something of the show lives in
+   * memory only (a frame on its way or being made, the show being started or ended); otherwise the show is written
+   * to the device and the answer says whether it is there ('saved' without a show too: nothing to lose).
+   */
+  async settle(): Promise<'saved' | 'busy' | 'unsaved'> {
+    if (this.starting || this.ending || this.capturing || this.queue.length > 0) return 'busy';
+    // Without a show nothing is written: the one on the device may not have been read yet (`restore`).
+    if (!this.show) return 'saved';
+    try {
+      await this.d.store.saveShow(this.show);
+      return 'saved';
+    } catch {
+      return 'unsaved';
+    }
+  }
+
   // ---------- start of the app ----------
 
   /** After a restart: the key and the show come back from the device; a show that is over is dropped. */
@@ -218,14 +238,14 @@ export class ShowControl {
       this.ownerKey = await this.d.store.loadKey();
       this.show = await this.d.store.loadShow();
     } catch {
-      this.d.ui.toast('Не удалось прочитать сохранённый показ');
+      this.d.ui.toast(t.show.unreadable);
       return;
     }
     const s = this.show;
     if (!s) return;
     if (s.expiresAt <= this.d.wall()) {
       await this.reset();
-      this.d.ui.toast('Прежний показ закончился по сроку хранения');
+      this.d.ui.toast(t.show.expired);
       return;
     }
     this.render();
@@ -235,7 +255,7 @@ export class ShowControl {
       if (this.show !== s) return;
       if (list.ended) {
         await this.reset();
-        this.d.ui.toast('Прежний показ уже завершён');
+        this.d.ui.toast(t.show.alreadyEnded);
         return;
       }
       const top = list.frames.reduce((m, f) => Math.max(m, f.n), 0);
@@ -248,7 +268,7 @@ export class ShowControl {
       if (this.show !== s) return;
       if (e instanceof RelayError && e.kind === 'ended') {
         await this.reset();
-        this.d.ui.toast('Прежний показ уже завершён');
+        this.d.ui.toast(t.show.alreadyEnded);
       }
       // No network: the show stays; the first frame says more.
     }
@@ -277,11 +297,11 @@ export class ShowControl {
     }
     if (!blob) return;
     if (this.show !== show) {
-      this.d.ui.toast('Показ закончился, пока снимался кадр: кадр не отправлен');
+      this.d.ui.toast(t.show.endedWhileCapturing);
       return;
     }
     if (!this.queue.enqueue({ blob, pressedAt })) {
-      this.d.ui.toast(`В очереди уже ${QUEUE_MAX} кадров, новый не взят: дождитесь связи`);
+      this.d.ui.toast(t.show.queueFull(QUEUE_MAX));
     }
   }
 
@@ -291,15 +311,15 @@ export class ShowControl {
       return {
         info: [],
         items: [
-          { action: 'start', label: 'Начать показ' },
-          { action: 'shareFrame', label: 'Поделиться кадром' },
+          { action: 'start', label: t.show.start },
+          { action: 'shareFrame', label: t.show.shareFrame },
         ],
       };
     }
-    const items: MenuItem[] = [{ action: 'copyLink', label: 'Скопировать ссылку' }];
-    if (this.d.platform.shareLink) items.push({ action: 'shareLink', label: 'Поделиться ссылкой' });
-    items.push({ action: 'qr', label: 'QR-код' }, { action: 'end', label: 'Завершить показ' });
-    return { info: [`Показ идёт: ${statusText(v)}`, v.link!], items };
+    const items: MenuItem[] = [{ action: 'copyLink', label: t.show.copyLink }];
+    if (this.d.platform.shareLink) items.push({ action: 'shareLink', label: t.show.shareLink });
+    items.push({ action: 'qr', label: t.show.qr }, { action: 'end', label: t.show.end });
+    return { info: [t.show.running(statusText(v)), v.link!], items };
   }
 
   async act(action: MenuAction): Promise<void> {
@@ -327,9 +347,9 @@ export class ShowControl {
     if (!link) return;
     try {
       await this.d.platform.copy(link);
-      this.d.ui.toast('Ссылка скопирована');
+      this.d.ui.toast(t.show.linkCopied);
     } catch {
-      this.d.ui.toast('Не удалось скопировать: ссылка показана в меню, выделите её');
+      this.d.ui.toast(t.show.copyFailed);
     }
   }
 
@@ -340,7 +360,7 @@ export class ShowControl {
       await this.d.platform.shareLink(link);
     } catch (e) {
       if ((e as { name?: string } | null)?.name === 'AbortError') return; // the author closed the system window
-      this.d.ui.toast('Не удалось поделиться: скопируйте ссылку');
+      this.d.ui.toast(t.show.shareLinkFailed);
     }
   }
 
@@ -368,7 +388,7 @@ export class ShowControl {
           this.droppedCount = 0;
           this.render();
           await this.saveShow();
-          this.d.ui.toast('Показ начат. Ссылка для зрителей — в меню показа');
+          this.d.ui.toast(t.show.started);
           this.d.ui.openMenu();
           return;
         } catch (e) {
@@ -380,7 +400,7 @@ export class ShowControl {
             retry = true;
             continue;
           }
-          this.d.ui.toast(`Показ не начат: ${relayErrorText(e)}`);
+          this.d.ui.toast(t.show.notStarted(relayErrorText(e)));
           return;
         }
       }
@@ -394,7 +414,7 @@ export class ShowControl {
     try {
       await this.d.store.saveKey(key);
     } catch {
-      this.d.ui.toast('Ключ не сохранился на устройстве: при следующем показе его придётся вставить снова');
+      this.d.ui.toast(t.show.keyNotSaved);
     }
   }
 
@@ -406,7 +426,7 @@ export class ShowControl {
     } catch {
       /* nothing was stored we could remove */
     }
-    if (announce) this.d.ui.toast('Ключ владельца удалён с этого устройства');
+    if (announce) this.d.ui.toast(t.show.keyRemoved);
   }
 
   /** "Завершить показ": after a confirmation the relay deletes the frames and the viewers see the end. */
@@ -420,14 +440,14 @@ export class ShowControl {
         await this.d.client.endShow(show.id, show.secret);
       } catch (e) {
         if (!(e instanceof RelayError && e.kind === 'forbidden')) {
-          this.d.ui.toast(`Показ не завершён: ${relayErrorText(e)}. Он идёт, попробуйте ещё раз`);
+          this.d.ui.toast(t.show.notEnded(relayErrorText(e)));
           return;
         }
         // The secret is refused: this is not our show any more. It cannot be ended from here; drop it.
       }
       if (this.show !== show) return;
       await this.reset();
-      this.d.ui.toast('Показ завершён, кадры у зрителей удалены');
+      this.d.ui.toast(t.show.ended);
     } finally {
       this.ending = false;
     }
@@ -460,13 +480,10 @@ export class ShowControl {
       // The show is over for good (ended elsewhere, expired, or the secret is not ours): the rest of the queue is pointless.
       const lost = this.queue.length;
       void this.reset();
-      this.d.ui.toast(
-        `Кадр не отправлен: ${relayErrorText(e)}. Показ сброшен${lost > 0 ? `, ещё ${lost} кадров в очереди потеряны` : ''}. Начните новый показ`,
-      );
+      this.d.ui.toast(t.show.reset(relayErrorText(e), lost));
       return;
     }
-    const tail = kind === 'too_large' ? ' Остальные кадры уходят' : '';
-    this.d.ui.toast(`Кадр не отправлен: ${relayErrorText(e)}.${tail}`);
+    this.d.ui.toast(t.show.frameDropped(relayErrorText(e), kind === 'too_large'));
     this.render();
   }
 }

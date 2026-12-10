@@ -3,6 +3,7 @@
 // immediately on visibilitychange/pagehide; manifest and changed .ink in one
 // transaction).
 
+import { t } from '../i18n';
 import { decodeInk, encodeInk } from '../ink/codec';
 import type { Stroke } from '../ink/stroke';
 import { CanvasObject } from '../model/canvasObject';
@@ -16,8 +17,6 @@ import { measureTyped } from './textMetrics';
 
 const SAVE_DEBOUNCE_MS = 800;
 const MANIFEST_KEY = '#manifest';
-export const USER_PAGE_TITLE = 'Моя страница';
-export const TEST_PAGE_TITLE = 'Тестовая страница К-5';
 
 /** Lets the browser render a frame (progress) between portions of work. */
 export function nextFrame(): Promise<void> {
@@ -138,7 +137,7 @@ export interface OpenResult {
 }
 
 function memoryOnly(errors: string[], onError: (e: unknown) => void): OpenResult {
-  const params: NewPageParams = { pageId: newId(), projectId: newId(), title: USER_PAGE_TITLE, newId: () => newId(), now: Date.now() };
+  const params: NewPageParams = { pageId: newId(), projectId: newId(), title: t.page.userTitle, newId: () => newId(), now: Date.now() };
   return { session: new PageSession(Page.fromStored(defaultPage(params), [], Date.now, undefined, decodeInk, measureTyped), null, onError), deviceId: '—', errors, origin: 'memory' };
 }
 
@@ -154,7 +153,7 @@ export async function openUserPage(onError: (e: unknown) => void): Promise<OpenR
   try {
     store = await PageStore.open();
   } catch (e) {
-    errors.push(`IndexedDB недоступна: ${String(e)}. Изменения не сохраняются.`);
+    errors.push(t.page.noStorage(String(e)));
     return memoryOnly(errors, onError);
   }
   try {
@@ -162,18 +161,18 @@ export async function openUserPage(onError: (e: unknown) => void): Promise<OpenR
     const userPageId = await store.getMeta(MetaKey.userPageId);
     if (typeof userPageId === 'string') {
       const stored = await store.loadPage(userPageId);
-      if (!stored) throw new Error(`страница ${userPageId} не найдена в базе`);
+      if (!stored) throw new Error(t.page.pageMissing(userPageId));
       const page = await pageFromStoredAsync(stored, errors);
       return { session: new PageSession(page, store, onError), deviceId, errors, origin: 'loaded' };
     }
     const proto = await readProtoDb();
-    const params: NewPageParams = { pageId: newId(), projectId, title: USER_PAGE_TITLE, newId: () => newId(), now: Date.now() };
+    const params: NewPageParams = { pageId: newId(), projectId, title: t.page.userTitle, newId: () => newId(), now: Date.now() };
     const stored = proto ? migrateProto(proto, params) : defaultPage(params);
     const page = Page.fromStored(stored, errors, Date.now, undefined, decodeInk, measureTyped);
     await store.savePage(stored, { [MetaKey.userPageId]: params.pageId, [MetaKey.protoMigrated]: proto !== null });
     return { session: new PageSession(page, store, onError), deviceId, errors, origin: proto ? 'migrated' : 'created' };
   } catch (e) {
-    errors.push(`Не удалось открыть страницу: ${String(e)}. Изменения в этой сессии не сохраняются.`);
+    errors.push(t.page.openFailed(String(e)));
     return memoryOnly(errors, onError);
   }
 }
@@ -187,7 +186,7 @@ export async function replaceUserPage(page: Page, onError: (e: unknown) => void)
   const store = await PageStore.open();
   const oldId = await store.getMeta(MetaKey.userPageId);
   const testId = await store.getMeta(MetaKey.testPageId);
-  if (page.pageId === testId) throw new Error('у страницы в файле тот же pageId, что у тестовой страницы К-5');
+  if (page.pageId === testId) throw new Error(t.page.samePageId);
   await store.savePage(page.toStored(), { [MetaKey.userPageId]: page.pageId }, typeof oldId === 'string' ? oldId : undefined);
   return new PageSession(page, store, onError);
 }
@@ -205,7 +204,7 @@ export async function openTestPage(
   try {
     store = await PageStore.open();
   } catch (e) {
-    errors.push(`IndexedDB недоступна: ${String(e)}`);
+    errors.push(t.page.testNoStorage(String(e)));
   }
   let outdatedId: string | undefined;
   if (store) {
@@ -217,26 +216,26 @@ export async function openTestPage(
       } else if (typeof id === 'string') {
         const stored = await store.loadPage(id);
         if (stored) {
-          const page = await pageFromStoredAsync(stored, errors, (d, t) => progress(`Загрузка тестовой страницы: ${d} / ${t}`));
+          const page = await pageFromStoredAsync(stored, errors, (done, total) => progress(t.page.testLoading(done, total)));
           return { session: new PageSession(page, store, onError), errors };
         }
       }
     } catch (e) {
-      errors.push(`Тестовая страница не прочиталась, создаю заново: ${String(e)}`);
+      errors.push(t.page.testUnreadable(String(e)));
     }
   }
   const projectId = (await store?.getMeta(MetaKey.projectId).catch(() => undefined)) ?? newId();
   const now = Date.now();
   const objects: CanvasObject[] = [];
   for (let i = 0; i < TEST_CANVASES; i++) {
-    progress(`Генерация тестовой страницы: canvas ${i + 1} / ${TEST_CANVASES}`);
+    progress(t.page.testGenerating(i + 1, TEST_CANVASES));
     await nextFrame();
     const strokes = generateTestCanvas(TEST_SEED, i);
     objects.push(new CanvasObject({ id: newId(), bounds: testCanvasRect(i), z: i, updatedAt: now, strokes, encoded: encodeInk(strokes) }));
   }
-  const page = new Page({ pageId: newId(), projectId: String(projectId), title: TEST_PAGE_TITLE, objects, measure: measureTyped });
+  const page = new Page({ pageId: newId(), projectId: String(projectId), title: t.page.testTitle, objects, measure: measureTyped });
   if (store) {
-    progress('Сохранение тестовой страницы…');
+    progress(t.page.testSaving);
     await nextFrame();
     try {
       await store.savePage(
@@ -245,7 +244,7 @@ export async function openTestPage(
         outdatedId,
       );
     } catch (e) {
-      errors.push(`Тестовая страница не сохранилась: ${String(e)}`);
+      errors.push(t.page.testNotSaved(String(e)));
     }
   }
   return { session: new PageSession(page, store, onError), errors };

@@ -28,6 +28,7 @@ import {
   type ResizeShape,
   type Pt,
 } from '../ink/lasso';
+import { t } from '../i18n';
 import { bboxIntersects, type Stroke } from '../ink/stroke';
 import type { InputPoint } from '../input/types';
 import { AnnotationLayer } from '../model/annotations';
@@ -245,12 +246,12 @@ export class LassoTool {
       return b;
     };
     if (actions) {
-      mk('Копировать', 'copy', () => actions.copy());
-      mk('Вырезать', 'cut', () => actions.cut());
-      mk('Дублировать', 'duplicate', () => actions.duplicate());
-      if (actions.toCanvas) this.toCanvasButton = mk('В новый canvas', 'toCanvas', () => actions.toCanvas?.());
+      mk(t.tools.copy, 'copy', () => actions.copy());
+      mk(t.tools.cut, 'cut', () => actions.cut());
+      mk(t.tools.duplicate, 'duplicate', () => actions.duplicate());
+      if (actions.toCanvas) this.toCanvasButton = mk(t.tools.toCanvas, 'toCanvas', () => actions.toCanvas?.());
     }
-    mk('Удалить', 'delete', () => this.deleteSelected());
+    mk(t.tools.delete, 'delete', () => this.deleteSelected());
   }
 
   get active(): boolean {
@@ -326,7 +327,7 @@ export class LassoTool {
       sheet.setStrokes(base);
       sel.strokes = picked;
       h.changed(sheet.id);
-      h.toast(`Так нельзя: страница не больше ${h.ceilingText}`);
+      h.toast(t.refuse.notSo(h.ceilingText));
       this.changed();
       return;
     }
@@ -343,7 +344,7 @@ export class LassoTool {
     if (!s || !(s.obj instanceof AnnotationLayer)) return null;
     const res = annotationsToCanvas(this.host.page, new Set(s.strokes));
     if (!res) {
-      this.host.toast(`Здесь нельзя: страница не больше ${this.host.ceilingText}`);
+      this.host.toast(t.refuse.notHere(this.host.ceilingText));
       return null;
     }
     this.set(null);

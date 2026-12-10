@@ -7,6 +7,7 @@
 // focus. Pen, eraser and lasso work on the whole work area; points outside the
 // window get local coordinates outside the bounds.
 
+import { t as words } from '../i18n';
 import type { Stroke } from '../ink/stroke';
 import type { InputPoint } from '../input/types';
 import { CANVAS_BG, type CanvasObject } from '../model/canvasObject';
@@ -63,7 +64,7 @@ export function focusPenGesture(
   const first = points[0];
   if (!first || !acceptsPen(g, first)) return null;
   if (b.broken) {
-    host.toast('Блок не прочитался и открыт только для просмотра');
+    host.toast(words.refuse.blockReadOnly);
     return CONSUMED;
   }
   if (tools.focusTool === 'lasso') return lasso.down(first, b, g.cam);

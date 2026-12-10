@@ -145,6 +145,7 @@ export function panelsRig(changed: () => void = () => {}) {
     exit: act('exit'),
     diagnostics: act('diagnostics'),
     show: act('show'),
+    language: act('language'),
   });
   return { ...els, bars, tools, calls, state };
 }

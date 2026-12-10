@@ -47,6 +47,7 @@
 //    was pasted or cut under it would be lost at its next move. An ink stroke still being drawn conflicts with
 //    nothing: it goes on and is saved at pen up, as its own step after the command's.
 
+import { t } from '../i18n';
 import { AnnotationLayer } from '../model/annotations';
 import { canvasHasGroups, scaleGroups, type ItemGroup } from '../model/canvasItems';
 import type { CanvasObject } from '../model/canvasObject';
@@ -163,16 +164,16 @@ export function pasteAvailable(entry: ClipboardEntry | null, focus: 'page' | 'ca
 
 /** What the entry holds, for the diagnostics line. */
 function describe(e: ClipboardEntry): string {
-  if (e.kind === 'blocks') return `блоков ${e.objects.length}`;
-  if (e.kind === 'canvas-items') return `элементов canvas ${e.groups.reduce((n, g) => n + g.count, 0)}`;
-  return `слов ${decodeFlowItems(e)?.length ?? 0}`;
+  if (e.kind === 'blocks') return t.clipboard.blocks(e.objects.length);
+  if (e.kind === 'canvas-items') return t.clipboard.canvasItems(e.groups.reduce((n, g) => n + g.count, 0));
+  return t.clipboard.words(decodeFlowItems(e)?.length ?? 0);
 }
 
 /** The refusal at the ceiling of the page, worded as the pen and the keyboard do it: a typed word is named, a handwritten one is not (it has no text). */
-function refusedText(items: readonly FlowItem[]): string {
+function refusedText(items: readonly FlowItem[], ceiling: string): string {
   const first = items[0];
-  if (items.length > 1) return 'Фраза не вставлена';
-  return first?.type === 'text' ? `Слово «${first.text}» не вставлено` : 'Слово не вставлено';
+  if (items.length === 1 && first?.type === 'text') return t.refuse.typedNotInserted(first.text, ceiling);
+  return t.refuse.wordsNotInserted(items.length > 1, ceiling);
 }
 
 /** Is the key pressed in a field of a form (a dialog), which keeps its own keys? */
@@ -183,7 +184,7 @@ export function isField(target: KeyLike['target']): boolean {
 
 export class ClipboardController {
   private _entry: ClipboardEntry | null = null;
-  private line = 'Буфер: пуст';
+  private line = t.clipboard.empty;
 
   constructor(
     private readonly host: ClipboardHost,
@@ -196,7 +197,7 @@ export class ClipboardController {
     const e = await this.store.load();
     if (e && !this._entry) {
       this._entry = e;
-      this.line = `Буфер: ${describe(e)}, с прошлого запуска`;
+      this.line = t.clipboard.fromLastRun(describe(e));
       this.host.refresh();
     }
   }
@@ -353,7 +354,7 @@ export class ClipboardController {
   /** The entry becomes the content of the clipboard; its record goes to the device. */
   private remember(e: ClipboardEntry): void {
     this._entry = e;
-    this.line = `Буфер: ${describe(e)}`;
+    this.line = t.clipboard.holds(describe(e));
     this.host.refresh();
     this.persist(e);
   }
@@ -377,7 +378,7 @@ export class ClipboardController {
       (r) => page.canPlace(r),
     );
     const res = at && pasteBlocks(page, e, at);
-    if (!res) return this.host.toast(`Здесь нельзя: страница не больше ${this.host.ceilingText}`);
+    if (!res) return this.host.toast(t.refuse.notHere(this.host.ceilingText));
     this.host.record(res.cmd);
     this.host.showPasted(res.objs);
   }
@@ -395,7 +396,7 @@ export class ClipboardController {
     const onPage = this.host.focusKind() === 'page';
     const sheet = onPage ? page?.annotations : this.host.canvas();
     if (e?.kind !== 'canvas-items' || !page || !sheet) return;
-    if (sheet.broken) return this.host.toast(onPage ? 'Аннотации не прочитались и открыты только для просмотра' : 'Блок не прочитался и открыт только для просмотра');
+    if (sheet.broken) return this.host.toast(onPage ? t.refuse.annotationsReadOnly : t.refuse.blockReadOnly);
     const decoded = decodeItems(e);
     if (!decoded) return;
     const { view, scale } = this.host.sheetView();
@@ -406,7 +407,7 @@ export class ClipboardController {
     const anchor = duplicate && rectsIntersect(e.from, view) ? corner : null;
     const at = itemsPosition({ w: e.from.w * k, h: e.from.h * k }, view, anchor, ITEMS_OFFSET_PX / scale, holds);
     const res = sheet instanceof AnnotationLayer ? pasteAnnotationItems(page, e, at) : pasteCanvasItems(sheet, e, at, k);
-    if (!res) return this.host.toast(onPage ? `Здесь нельзя: страница не больше ${this.host.ceilingText}` : 'Не удалось вставить');
+    if (!res) return this.host.toast(onPage ? t.refuse.notHere(this.host.ceilingText) : t.refuse.insertFailed);
     this.host.record(res.cmd, sheet instanceof AnnotationLayer ? undefined : sheet);
     this.host.showPastedItems(sheet, res.groups);
   }
@@ -420,38 +421,36 @@ export class ClipboardController {
   private pasteWordsEntry(duplicate: boolean): void {
     const e = this._entry;
     const page = this.host.page();
-    const t = this.host.text();
-    if (e?.kind !== 'flow-items' || !page || !t) return;
+    const into = this.host.text();
+    if (e?.kind !== 'flow-items' || !page || !into) return;
     const items = decodeFlowItems(e);
     if (!items) return;
-    if (t.obj.broken) return this.host.toast('Блок не прочитался и открыт только для просмотра');
-    let at = t.cursor;
+    if (into.obj.broken) return this.host.toast(t.refuse.blockReadOnly);
+    let at = into.cursor;
     let replace = false;
-    if (t.selected !== null) {
-      if (duplicate || t.selectedByBuffer) at = t.selected + 1; // after the word; a word the clipboard selected is never replaced by the next paste
+    if (into.selected !== null) {
+      if (duplicate || into.selectedByBuffer) at = into.selected + 1; // after the word; a word the clipboard selected is never replaced by the next paste
       else {
-        at = t.selected;
+        at = into.selected;
         replace = true;
       }
     }
-    const cmd = pasteFlowItems(page, t.obj, items, at, replace);
-    if (!cmd) return this.host.toast(`${refusedText(items)}: страница не больше ${this.host.ceilingText}`);
-    this.host.record(cmd, t.obj);
-    this.host.showPastedWords(t.obj, at, items.length);
+    const cmd = pasteFlowItems(page, into.obj, items, at, replace);
+    if (!cmd) return this.host.toast(refusedText(items, this.host.ceilingText));
+    this.host.record(cmd, into.obj);
+    this.host.showPastedWords(into.obj, at, items.length);
   }
 
   /** The record goes to the device in the background; a failure only shows in the diagnostics (the clipboard works in memory). */
   private persist(e: ClipboardEntry): void {
-    this.store.save(e).catch((err: unknown) => (this.line = `Буфер: не сохранился на устройстве (${String(err)})`));
+    this.store.save(e).catch((err: unknown) => (this.line = t.clipboard.notStored(String(err))));
   }
 
   /** The PNG of what was copied into the system clipboard; started here, inside the gesture. */
   private toSystem(picture: () => Promise<{ blob: Blob; width: number; height: number }>, text: string | null = null): void {
     void copyToSystem(picture, this.env.system, text).then((r) => {
-      const what = this._entry ? describe(this._entry) : 'пуст';
-      this.line = r.ok
-        ? `Буфер: ${what}; в системный буфер: PNG ${r.width}×${r.height}, ${(r.bytes / 1024).toFixed(1)} КБ${text === null ? '' : ' и текст'}`
-        : `Буфер: ${what}; в системный буфер не записан (${r.reason})`;
+      const what = this._entry ? describe(this._entry) : t.clipboard.nothing;
+      this.line = r.ok ? t.clipboard.written(what, r.width, r.height, (r.bytes / 1024).toFixed(1), text !== null) : t.clipboard.notWritten(what, r.reason);
     });
   }
 }

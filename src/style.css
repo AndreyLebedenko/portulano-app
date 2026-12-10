@@ -298,7 +298,11 @@ button:disabled {
   border-radius: 10px;
   padding: 8px 14px;
   pointer-events: none;
-  white-space: nowrap;
+  /* One line where it fits; a long message wraps instead of running off a narrow screen. */
+  box-sizing: border-box;
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  text-align: center;
 }
 
 /* Beside the column, so that its buttons stay usable. */

@@ -61,6 +61,7 @@ function rig(tool: PageTool = 'quickPen') {
     },
     exitFocus: exits,
     finishAnim() {},
+    languageSwitch: { active: false },
   };
   app.tapSelect = new TapSelect(method<() => TapSelectHost>('makeTapSelectHost').call(app));
   app.updateUi();

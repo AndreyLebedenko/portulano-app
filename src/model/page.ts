@@ -2,6 +2,7 @@
 // page with its objects (canvas and text blocks) and annotation layer. Links are
 // step 5 and not modelled.
 
+import { t } from '../i18n';
 import { decodeInk } from '../ink/codec';
 import { strokeBBox, type Stroke } from '../ink/stroke';
 import type { Rect } from '../view/camera';
@@ -313,7 +314,7 @@ export class Page {
       try {
         annotations = new AnnotationLayer(decode(ab));
       } catch (e) {
-        errors.push(`Аннотации: не удалось прочитать .ink (${String(e)})`);
+        errors.push(t.page.annotationsBroken(String(e)));
         annotations = new AnnotationLayer([], String(e), ab);
       }
     }
