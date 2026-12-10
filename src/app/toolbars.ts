@@ -1,10 +1,9 @@
 // Tool panels (step 11, Р-5.6): buttons with pictograms (icons.ts) in two small groups.
 //
 // The column at the right edge, all modes: "Меню", "Выбор" (outside focus) or "Выйти из фокуса" (in focus, at
-// the same place), "Отменить" / "Повторить" (disabled when there is nothing to undo/redo), "Вставить" (outside
-// text focus, only while the clipboard holds what can be pasted there) and "Показать" (only during a show, it
-// sends the frame; snapshot.ts drives the button itself). The places of "Вставить" and "Показать" are kept while
-// they are hidden, so nothing jumps.
+// the same place), "Отменить" / "Повторить" (disabled when there is nothing to undo/redo) and "Вставить" (outside
+// text focus, only while the clipboard holds what can be pasted there). The place of "Вставить" is kept while it
+// is hidden, so nothing jumps. Frames of a show are sent from the pult at the top left (showPult.ts).
 //
 // At the bottom, outside focus (the page toolbar, Р-6.10, Р-5.5) and in canvas focus (the pen panel): pen (the
 // quick pen on the page), pen style, eraser, lasso, and while the lasso is the tool "Выделить всё" (step 10.4;
@@ -42,9 +41,8 @@ export function initialTools(): ToolState {
 }
 
 export interface ToolbarElements {
-  /** The column at the right edge; `show` is moved to its end. */
+  /** The column at the right edge. */
   column: HTMLElement;
-  show: HTMLElement;
   penbar: HTMLElement;
   pagebar: HTMLElement;
   textbar: HTMLElement;
@@ -72,7 +70,7 @@ export interface ToolActions {
   paste: () => void;
   /** "Выйти из фокуса". */
   exit: () => void;
-  /** "Показать" of the menu: the same as a tap on the button of the column (showControl.ts, `tap`). */
+  /** "Показать" of the menu: the window of the show, never a frame (showControl.ts, `open`). */
   show: () => void;
   /** "Диагностика" of the menu. */
   diagnostics: () => void;
@@ -122,7 +120,7 @@ export class Toolbars {
     actions: ToolActions,
   ) {
     const s = state;
-    const { column, show, penbar, pagebar, textbar, stylebar, menu, backdrop } = els;
+    const { column, penbar, pagebar, textbar, stylebar, menu, backdrop } = els;
     const add = (bar: HTMLElement, el: HTMLButtonElement) => {
       bar.appendChild(el);
       return el;
@@ -146,8 +144,6 @@ export class Toolbars {
     this.exit = add(column, iconButton('Выйти из фокуса', 'exit', actions.exit, 'hidden'));
     this.history = { undo: add(column, iconButton('Отменить', 'undo', actions.undo)), redo: add(column, iconButton('Повторить', 'redo', actions.redo)) };
     this.paste = add(column, iconButton('Вставить', 'paste', actions.paste, 'keep-slot hidden')); // shown by update
-    show.innerHTML = icon('show');
-    column.appendChild(show);
 
     // the bottom panels
     /** A group of a bottom panel: it wraps as a whole, a wide gap stands between the groups (style.css). */

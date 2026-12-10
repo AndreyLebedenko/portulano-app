@@ -19,7 +19,7 @@ async function started(h: Harness): Promise<void> {
 async function press(h: Harness, times = 1): Promise<void> {
   for (let i = 0; i < times; i++) {
     h.clock.tick += 10;
-    await h.control.tap();
+    await h.control.sendFrame();
   }
   await settle();
 }
@@ -155,9 +155,9 @@ describe('the key and the secret never reach the diagnostics or a toast', () => 
 });
 
 describe('menu of "Показать"', () => {
-  it('without a show a tap opens the menu "Начать показ" / "Поделиться кадром", no frame is taken', async () => {
+  it('without a show "Показать" opens the menu "Начать показ" / "Поделиться кадром", no frame is taken', async () => {
     const h = harness();
-    await h.control.tap();
+    h.control.open();
     expect(h.captured).toHaveLength(0);
     expect(h.menus).toHaveLength(1);
     expect(h.menus[0]!.items).toEqual([
@@ -173,9 +173,13 @@ describe('menu of "Показать"', () => {
     expect(h.client.sendFrame).not.toHaveBeenCalled();
   });
 
-  it('during a show a tap sends a frame at once, no menu; the menu of the show has the link, QR and the end', async () => {
+  it('during a show "Показать" opens the window and sends nothing; the window has the link, QR and the end', async () => {
     const h = harness({ shareLink: true });
     await started(h);
+    h.menus.length = 0;
+    h.control.open();
+    await settle();
+    expect([h.menus.length, h.captured.length, h.client.sendFrame.mock.calls.length]).toEqual([1, 0, 0]);
     h.menus.length = 0;
     await press(h);
     expect(h.menus).toHaveLength(0);
@@ -228,7 +232,7 @@ describe('a show survives a restart of the app', () => {
     expect(control.view()).toMatchObject({ live: true, sent: 2, queued: 0 });
     expect(control.view().link).toBe(`https://author.example/portulano-site/view.html#${SHOW_ID}`);
     h.clock.tick += 5;
-    await control.tap();
+    await control.sendFrame();
     await settle();
     expect(h.client.sendFrame).toHaveBeenLastCalledWith(SHOW_ID, SHOW_SECRET, expect.anything());
     expect(control.view().sent).toBe(3);
@@ -480,7 +484,7 @@ describe('queue of frames', () => {
       return { n: 1, t: h.clock.wall };
     });
     h.clock.tick += 100;
-    await h.control.tap();
+    await h.control.sendFrame();
     await settle();
     expect(h.control.diagLines()).toContain('Последний кадр на реле: №1, от нажатия до ответа реле 840 мс');
   });
@@ -492,6 +496,66 @@ describe('queue of frames', () => {
     await press(h);
     await h.env.advance(RETRY_MS[0]!);
     expect(h.control.diagLines().at(-1)).toMatch(/\(попыток 2\)$/);
+  });
+});
+
+describe('what the pult is told', () => {
+  it('the frame being taken, then the last delivered one; a second request meanwhile is not taken', async () => {
+    const h = harness();
+    await started(h);
+    h.views.length = 0;
+    const first = h.control.sendFrame();
+    const second = h.control.sendFrame();
+    await Promise.all([first, second]);
+    await settle();
+    expect(h.captured).toHaveLength(1);
+    expect(h.views.map((v) => v.capturing)).toContain(true);
+    expect(h.control.view()).toMatchObject({ capturing: false, frame: h.captured[0] });
+  });
+
+  it('only a delivered frame is kept: a waiting or refused one does not replace it', async () => {
+    const h = harness();
+    await started(h);
+    await press(h);
+    h.client.sendFrame.mockRejectedValueOnce(new RelayError('too_large', 413));
+    await press(h);
+    expect(h.control.view().frame).toBe(h.captured[0]);
+    h.client.sendFrame.mockRejectedValue(new RelayError('offline'));
+    await press(h);
+    expect(h.control.view()).toMatchObject({ frame: h.captured[0], waiting: true });
+  });
+
+  it('the picture goes with the show: after the end, in the next show and after a restart there is none', async () => {
+    const h = harness();
+    await started(h);
+    await press(h);
+    await h.control.end();
+    expect(h.control.view().frame).toBeNull();
+    await started(h);
+    expect(h.control.view().frame).toBeNull();
+    await press(h);
+    const control = h.restart();
+    await control.restore();
+    await settle();
+    expect(control.view()).toMatchObject({ live: true, frame: null });
+    expect(control.view().sent).toBeGreaterThan(0);
+  });
+
+  it('the picture goes when the relay says the show is over', async () => {
+    const h = harness();
+    await started(h);
+    await press(h);
+    h.client.sendFrame.mockRejectedValueOnce(new RelayError('ended', 404));
+    await press(h);
+    expect(h.control.view()).toMatchObject({ live: false, frame: null });
+  });
+
+  it('a screen that cannot be taken leaves nothing hanging', async () => {
+    const h = harness();
+    await started(h);
+    Reflect.set(Reflect.get(h.control, 'd') as object, 'capture', async () => null);
+    await h.control.sendFrame();
+    expect(h.control.view()).toMatchObject({ capturing: false, queued: 0, frame: null });
   });
 });
 
@@ -516,9 +580,12 @@ describe('ending the show', () => {
     expect(h.control.view()).toMatchObject({ live: false, sent: 0, queued: 0, link: null });
     expect(h.kv.get(SHOW_KEY) ?? null).toBeNull();
     expect(h.toasts.at(-1)).toBe('Показ завершён, кадры у зрителей удалены');
-    // The next tap is the menu again.
+    // "Показать" is the menu of the start again, a hold sends nothing.
     h.menus.length = 0;
-    await h.control.tap();
+    h.captured.length = 0;
+    await h.control.sendFrame();
+    expect(h.captured).toHaveLength(0);
+    h.control.open();
     expect(h.menus[0]!.items[0]!.action).toBe('start');
   });
 

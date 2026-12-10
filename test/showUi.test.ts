@@ -1,6 +1,6 @@
-// The screen side of a show (app/showUi.ts) after "Показать" moved into "Меню": the menu of the show is a row of
-// pictograms, and the button of the column is there during a show only. The control is the real one on the fakes
-// of fakeShow.ts, the DOM is the fake of fakePanels.ts.
+// The screen side of a show (app/showUi.ts): the window of the show (pictograms; "Завершить показ" apart from the
+// rest; it stands by the pult during a show), and the dialog of the owner key. The control is the real one on the
+// fakes of fakeShow.ts, the DOM is the fake of fakePanels.ts. The pult itself is in showPult.test.ts.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { icon, type IconName } from '../src/app/icons';
@@ -8,8 +8,7 @@ import type { RelayClient } from '../src/app/relayClient';
 import { ShowControl, type ShowPlatform } from '../src/app/showControl';
 import { ShowStore } from '../src/app/showStore';
 import { ShowUi } from '../src/app/showUi';
-import { ShowButton } from '../src/app/snapshot';
-import { fakeNode, shown, type FakeNode } from './helpers/fakePanels';
+import { fakeNode, type FakeNode } from './helpers/fakePanels';
 import { FakeEnv, OWNER_KEY, SHOW_ID, SHOW_SECRET, memoryMeta, settle } from './helpers/fakeShow';
 
 let body: FakeNode;
@@ -21,20 +20,16 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-/** The app's wiring of a show, with the button of the column. */
+/** The app's wiring of a show; the pult only records what it was told. */
 function rig(o: { shareLink?: boolean; kv?: Map<string, unknown> } = {}) {
   const meta = memoryMeta(o.kv);
-  const info = fakeNode();
-  info.classList.add('hidden');
-  const columnButton = fakeNode('Показать');
-  const button = new ShowButton(columnButton as unknown as HTMLButtonElement, () => null, () => {}, () => {});
-  button.setVisible(true); // a page is shown
-  button.setLive(false);
+  const told: boolean[] = [];
+  const lives: boolean[] = [];
   const ui = new ShowUi({
-    info: info as unknown as HTMLButtonElement,
+    pult: { render: (v) => void told.push(v.live) },
     forget: fakeNode() as unknown as HTMLButtonElement,
     toast: () => {},
-    live: (v) => button.setLive(v),
+    live: (v) => void lives.push(v),
     dialogClosed: () => {},
   });
   ui.askKey = async () => OWNER_KEY;
@@ -58,7 +53,8 @@ function rig(o: { shareLink?: boolean; kv?: Map<string, unknown> } = {}) {
   ui.bind(control);
   const menu = () => body.children.find((c) => c.id === 'show-menu');
   const row = () => menu()!.children.find((c) => c.className === 'show-actions')!;
-  return { ui, control, columnButton, info, meta, menu, row };
+  const endRow = () => menu()!.children.find((c) => c.className === 'show-actions show-end');
+  return { ui, control, meta, menu, row, endRow, told, lives };
 }
 
 const face = (b: FakeNode) => [b.title, b.getAttribute('aria-label'), b.innerHTML, b.textContent];
@@ -69,23 +65,37 @@ describe('the menu of the show', () => {
     const r = rig();
     r.ui.openMenu();
     expect(r.menu()!.children).toEqual([r.row()]);
+    expect(r.menu()!.classList.contains('at-pult')).toBe(false); // no pult: beside the column
     expect(r.row().children.map(face)).toEqual(pictograms([['Начать показ', 'startShow'], ['Поделиться кадром', 'share']]));
     expect(r.row().children.map((b) => b.className)).toEqual(['icon', 'icon']);
   });
 
-  it('during a show: the state and the link stay text, the actions are pictograms, "Завершить показ" stands out', async () => {
+  it('during a show: the state and the link stay text, copy / share / QR are pictograms, "Завершить показ" is apart below a line', async () => {
     const r = rig({ shareLink: true });
     await r.control.start();
     await settle();
     r.ui.openMenu();
-    expect(r.menu()!.children.slice(0, -1).map((c) => [c.className, c.textContent])).toEqual([
+    expect(r.menu()!.children.map((c) => [c.className, c.textContent])).toEqual([
       ['show-state', 'Показ идёт: 0 отправлено'],
       ['show-link', `https://author.example/view.html#${SHOW_ID}`],
+      ['show-actions', ''],
+      ['show-divider', ''],
+      ['show-actions show-end', ''],
     ]);
-    expect(r.row().children.map(face)).toEqual(
-      pictograms([['Скопировать ссылку', 'link'], ['Поделиться ссылкой', 'share'], ['QR-код', 'qr'], ['Завершить показ', 'endShow']]),
-    );
-    expect(r.row().children.map((b) => b.className)).toEqual(['icon', 'icon', 'icon', 'icon end']);
+    expect(r.row().children.map(face)).toEqual(pictograms([['Скопировать ссылку', 'link'], ['Поделиться ссылкой', 'share'], ['QR-код', 'qr']]));
+    expect(r.row().children.map((b) => b.className)).toEqual(['icon', 'icon', 'icon']);
+    expect(r.endRow()!.children.map(face)).toEqual(pictograms([['Завершить показ', 'endShow']]));
+    expect(r.endRow()!.children[0]!.className).toBe('icon end');
+    expect(r.menu()!.classList.contains('at-pult')).toBe(true);
+  });
+
+  it('"Завершить показ" of the window ends the show; the window goes and the pult is told', async () => {
+    const r = rig();
+    await r.control.start();
+    await settle();
+    r.endRow()!.children[0]!.click();
+    await settle();
+    expect([r.control.view().live, r.menu(), r.told.at(-1), r.lives.at(-1)]).toEqual([false, undefined, false, false]);
   });
 
   it('a tap on a pictogram closes the menu and does its action', async () => {
@@ -102,15 +112,15 @@ describe('the menu of the show', () => {
     await r.control.start(); // opens the menu itself
     await settle();
     r.ui.render({ ...r.control.view(), sent: 2 });
-    expect(r.menu()!.children.filter((c) => c.className === 'show-actions')).toHaveLength(1);
-    expect(r.row().children.map((b) => b.title)).toEqual(['Скопировать ссылку', 'QR-код', 'Завершить показ']);
+    expect(r.menu()!.children.filter((c) => c.className.startsWith('show-actions'))).toHaveLength(2);
+    expect(r.row().children.map((b) => b.title)).toEqual(['Скопировать ссылку', 'QR-код']);
   });
 });
 
 describe('the dialog of the owner key', () => {
   function open() {
     const ui = new ShowUi({
-      info: fakeNode() as unknown as HTMLButtonElement,
+      pult: { render: () => {} },
       forget: fakeNode() as unknown as HTMLButtonElement,
       toast: () => {},
       live: () => {},
@@ -141,25 +151,14 @@ describe('the dialog of the owner key', () => {
   });
 });
 
-describe('the button "Показать" of the column', () => {
-  it('is hidden without a show, appears when one starts and goes when it is ended', async () => {
-    const r = rig();
-    expect(shown(r.columnButton)).toBe(false);
-    await r.control.start();
-    await settle();
-    expect(shown(r.columnButton)).toBe(true);
-    await r.control.end();
-    await settle();
-    expect(shown(r.columnButton)).toBe(false);
-  });
-
-  it('is back after a restart with a show that is going on, not with one that is over', async () => {
+describe('a restart', () => {
+  it('the pult is told of a show that is going on, not of one that is over', async () => {
     const show = { id: SHOW_ID, secret: SHOW_SECRET, sent: 0 };
-    for (const [expiresAt, visible] of [[100_000, true], [-1, false]] as const) {
+    for (const [expiresAt, live] of [[100_000, true], [-1, false]] as const) {
       const r = rig({ kv: new Map<string, unknown>([['show', { ...show, expiresAt }]]) });
       await r.control.restore();
       await settle();
-      expect(shown(r.columnButton)).toBe(visible);
+      expect([r.told.at(-1), r.lives.at(-1)]).toEqual([live, live]);
     }
   });
 });

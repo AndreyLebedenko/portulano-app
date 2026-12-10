@@ -52,8 +52,9 @@ import { browserClipboard } from './systemClipboard';
 import { PageSession, TEST_PAGE_TITLE, openTestPage, openUserPage } from './session';
 import { PageStore } from './storage';
 import { shortcutKey } from './shortcuts';
+import { ShowPult } from './showPult';
 import { ShowUi, createShowControl } from './showUi';
-import { ShowButton, type SnapshotScene } from './snapshot';
+import { FrameTaker, type SnapshotScene } from './snapshot';
 import { TapSelect, type TapSelectHost } from './tapSelect';
 import { TextFocus } from './textFocus';
 import { Toast, Toolbars, initialTools, renderCrumbs } from './toolbars';
@@ -64,6 +65,8 @@ const CRUMB_ANIM_MS = 300;
 const TOP_BAR = 64;
 /** Smallest distance of the column from the top of the screen, px. */
 const COLUMN_TOP = 8;
+/** Gap between the pult of a show and a block framed below it, px. */
+const PULT_GAP = 8;
 const FOCUS_FILL = 0.92;
 /** Preview building gets the rest of this much of each frame (at least MIN_SLICE_MS). */
 const FRAME_WORK_MS = 8;
@@ -98,6 +101,11 @@ export class App {
   private pageCam: Camera = IDENTITY;
   /** Screen strips of the top bar, the bottom toolbar and the column at the right (measured). */
   private bars: Insets = { top: TOP_BAR, bottom: 80, right: 0 };
+  /** Where a block in focus must start to be clear of the pult of a show (measured; 0 without a show). */
+  private pultBottom = 0;
+  private showLive = false;
+  /** The pult came or went while the pen was drawing: the block in focus is placed anew once the stroke is over. */
+  private placeDue = false;
   /** The user moved the page camera; until then a resize re-fits the overview. */
   private camTouched = false;
 
@@ -115,6 +123,8 @@ export class App {
   private mix = 0;
   private crumbs: Breadcrumbs | null = null;
   private anim: Anim | null = null;
+  /** Pointer events of the work area; its palm rejection also guards the send button of the pult. */
+  private input!: InputLayer;
   private snapshot: { page: Camera; inner: Camera } | null = null;
 
   private readonly toolbars: Toolbars;
@@ -156,34 +166,34 @@ export class App {
   private readonly keyboard = new KeyboardController({
     target: this.text,
     layout: (open, height) => this.keyboardLayout(open, height),
-    keepFocus: [$('work'), $('textbar'), $('column'), $('menu'), $('menu-backdrop'), $('show-info')],
+    keepFocus: [$('work'), $('textbar'), $('column'), $('menu'), $('menu-backdrop'), $('show-pult')],
   });
 
   private readonly previews = new PreviewManager();
   private previewVersion = 0;
-  /**
-   * "Показать": the screenshot of the content on the screen (snapshot.ts); redraws the screen after it only to free outline caches.
-   * A tap (and the item "Показать" of the menu) goes to the push presentation (showControl.ts): the menu of the show, or the frame to
-   * the relay during a show. The button is in the column during a show only.
-   */
-  private readonly show = new ShowButton(
-    $('show') as HTMLButtonElement,
+  /** The frames of "Показать": the screenshot of the content on the screen (snapshot.ts); redraws the screen after it only to free outline caches. */
+  private readonly frames = new FrameTaker(
     () => this.snapshotScene(),
     (m) => this.toast(m),
     () => (this.mainDirty = true),
-    undefined,
-    undefined,
-    () => void this.showControl.tap(),
   );
+  /** The pult of a show: holding its button is the only way a frame goes to the viewers. */
+  private readonly pult = new ShowPult({
+    root: $('show-pult'),
+    touchAllowed: (t) => this.input.processor.palm.touchAllowed(t),
+    send: () => void this.showControl.sendFrame(),
+    open: () => this.showControl.open(),
+    toast: (m) => this.toast(m),
+  });
   private readonly showControl = createShowControl(
     new ShowUi({
-      info: $('show-info') as HTMLButtonElement,
+      pult: this.pult,
       forget: $('forget-key') as HTMLButtonElement,
       toast: (m) => this.toast(m),
-      live: (v) => this.show.setLive(v),
+      live: (v) => this.showLiveChanged(v),
       dialogClosed: () => this.keyboard.reclaim(),
     }),
-    this.show,
+    this.frames,
   );
   private readonly minimap: MinimapView;
   private mainDirty = true;
@@ -203,7 +213,7 @@ export class App {
     // Р-5.3 / step 0: low-latency context for the active stroke (Chromium honours it, Safari ignores it).
     this.activeCtx = this.activeCanvas.getContext('2d', { desynchronized: true })!;
 
-    new InputLayer($('work'), {
+    this.input = new InputLayer($('work'), {
       onEvent: (e) => this.onInput(e),
       onRaw: (raw, supported) => this.diag.onRaw(raw, supported),
     });
@@ -215,7 +225,6 @@ export class App {
     });
     const panels = {
       column: $('column'),
-      show: $('show'),
       penbar: $('penbar'),
       pagebar: $('pagebar'),
       textbar: $('textbar'),
@@ -235,7 +244,7 @@ export class App {
       paste: () => this.clipboard.paste(),
       exit: () => this.exitFocus(performance.now()),
       diagnostics: () => this.diagPanel.open(),
-      show: () => void this.showControl.tap(),
+      show: () => this.showControl.open(),
     });
 
     this.resize();
@@ -258,7 +267,9 @@ export class App {
       void this.session?.flush();
     };
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'hidden') flush();
+      if (document.visibilityState !== 'hidden') return;
+      this.pult.abort(); // a hold of the send button does not carry over
+      flush();
     });
     window.addEventListener('pagehide', flush);
 
@@ -303,6 +314,8 @@ export class App {
     const floor = this.focus?.kind === 'text' ? bottom + this.zoneH() : 0;
     const right = this.toolbars.layoutColumn(this.W, this.H, ceiling, floor);
     this.bars = { top: TOP_BAR, bottom, right };
+    const pult = $('show-pult').getBoundingClientRect();
+    this.pultBottom = pult.height > 0 ? pult.top + pult.height + PULT_GAP : 0;
     // The panels of style.css keep off the column, the toast stands above the bottom toolbar (1 or 2 rows), as does the style panel.
     document.documentElement.style.setProperty('--column-inset', `${right}px`);
     document.documentElement.style.setProperty('--bar-inset', `${bottom}px`);
@@ -323,7 +336,7 @@ export class App {
     const b = this.focus;
     if (b?.kind === 'text') {
       if (this.bars.right !== right) this.pageCam = this.focusCamera(b); // a low screen: the column took more columns
-      this.pageCam = scrollText(this.pageCam, b.bounds, 0, this.H, this.bars, this.zoneH());
+      this.pageCam = scrollText(this.pageCam, b.bounds, 0, this.H, this.framingBars(), this.zoneH());
       this.text.revealCursor();
     }
     this.refreshButtons();
@@ -331,8 +344,37 @@ export class App {
   }
 
   private focusCamera(b: Block): Camera {
-    if (b.kind === 'text') return textFocusFrame(b.bounds, this.W, this.H, this.bars, PAGE_SCALE, this.zoneH());
-    return focusFrame(b.bounds, this.W, this.H, this.bars, FOCUS_FILL, PAGE_SCALE);
+    if (b.kind === 'text') return textFocusFrame(b.bounds, this.W, this.H, this.framingBars(), PAGE_SCALE, this.zoneH());
+    return focusFrame(b.bounds, this.W, this.H, this.framingBars(), FOCUS_FILL, PAGE_SCALE);
+  }
+
+  /** The insets for placing the block in focus: during a show it starts below the pult. The work area (and so the frame) stays as `bars` say. */
+  private framingBars(): Insets {
+    return this.pultBottom > this.bars.top ? { ...this.bars, top: this.pultBottom } : this.bars;
+  }
+
+  /** The pult came or went: a block in focus is placed anew. */
+  private showLiveChanged(live: boolean): void {
+    if (live === this.showLive) return;
+    this.showLive = live;
+    this.measureBars();
+    this.placeDue = true;
+    this.placeFocus();
+  }
+
+  /**
+   * Carries out a due placing of the block in focus, but never under a pen that is drawing: then it stays
+   * due, and the next frame without a gesture does it — however the gesture ended (pen up, undo, a command…).
+   */
+  private placeFocus(): void {
+    if (!this.placeDue || this.gesture) return;
+    this.placeDue = false;
+    const b = this.focus;
+    if (!b) return;
+    this.finishAnim();
+    this.pageCam = this.focusCamera(b);
+    if (b.kind === 'text') this.text.revealCursor();
+    this.mainDirty = true;
   }
 
   /** What the screen shows now, read-only: the frame of "Показать" is drawn from it anew (never copied from the screen canvas). */
@@ -451,6 +493,7 @@ export class App {
   // ---------- focus ----------
 
   private enterFocus(b: Block, now: number): void {
+    this.placeDue = false; // entering places the block as things are now
     this.finishAnim();
     this.camTouched = true;
     this.cancelPen();
@@ -527,6 +570,7 @@ export class App {
     const now = performance.now();
     switch (e.type) {
       case 'penDown':
+        this.pult.penDown(); // a finger holding the send button is the resting hand
         this.finishAnim();
         this.penDown(e.points);
         break;
@@ -542,7 +586,7 @@ export class App {
         this.snapshot = { page: this.pageCam, inner: this.inner };
         break;
       case 'pan':
-        if (this.focus?.kind === 'text') this.pageCam = scrollText(this.pageCam, this.focus.bounds, e.dy, this.H, this.bars, this.zoneH());
+        if (this.focus?.kind === 'text') this.pageCam = scrollText(this.pageCam, this.focus.bounds, e.dy, this.H, this.framingBars(), this.zoneH());
         else if (this.focus) this.setInner(pan(this.inner, e.dx / this.pageCam.scale, e.dy / this.pageCam.scale), now);
         else this.pageCam = pan(this.pageCam, e.dx, e.dy);
         this.mainDirty = true;
@@ -826,6 +870,7 @@ export class App {
   private frame(): void {
     const start = performance.now();
     this.diag.onFrame(start);
+    this.placeFocus();
     this.stepAnim(start);
     if (this.crumbs && !this.anim && this.crumbs.tick(start)) this.renderCrumbs();
     if (this.previews.version !== this.previewVersion) {
@@ -946,7 +991,6 @@ export class App {
     this.refreshButtons();
     this.minimap.setVisible(!inFocus && ready); // before the column is put: it stands below the minimap
     this.measureBars();
-    this.show.setVisible(ready);
     $('crumbs').classList.toggle('hidden', !inFocus);
     const hint = $('hint');
     hint.classList.toggle('hidden', inFocus || ready);
@@ -982,7 +1026,7 @@ export class App {
       deviceId: this.deviceId,
       extra: this.diagExtra(),
       errors: this.errors,
-      snapshot: this.show.last,
+      snapshot: this.frames.last,
       show: this.showControl.diagLines(),
       clipboard: this.clipboard.diagLine(),
     }),

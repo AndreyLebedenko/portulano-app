@@ -23,7 +23,8 @@
       <canvas id="active"></canvas>
     </div>
 
-    <button id="show-info" class="hidden" title="Показ: ссылка, QR-код, завершить"></button>
+    <!-- The pult of a show (showPult.ts), under the crumbs. -->
+    <div id="show-pult" class="hidden"></div>
     <nav id="crumbs" class="hidden"></nav>
     <div id="penbar" class="hidden"></div>
     <div id="pagebar" class="hidden"></div>
@@ -31,10 +32,8 @@
     <div id="selbar" class="hidden"></div>
     <div id="lassobar" class="hidden"></div>
     <div id="stylebar" class="hidden"></div>
-    <!-- The column at the right edge (step 11): its buttons are made by toolbars.ts, "Показать" goes to its end. -->
-    <div id="column">
-      <button id="show" class="icon keep-slot hidden" title="Показать" aria-label="Показать"></button>
-    </div>
+    <!-- The column at the right edge (step 11): its buttons are made by toolbars.ts. -->
+    <div id="column"></div>
     <canvas id="minimap" class="hidden"></canvas>
     <div id="hint">Загрузка…</div>
     <div id="toast" class="hidden"></div>

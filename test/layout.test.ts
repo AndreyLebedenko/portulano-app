@@ -125,8 +125,8 @@ describe('where the column goes (step 11)', () => {
   /** The bottom edge of the placed column. */
   const end = (p: { top: number; columns: number }) => p.top + columnSize(p.columns).h;
 
-  it('six places of 44 px with gaps of 4 px: 52 × 292 in one column', () => {
-    expect(one).toEqual({ w: 52, h: 292 });
+  it('five places of 44 px with gaps of 4 px: 52 × 244 in one column', () => {
+    expect(one).toEqual({ w: 52, h: 244 });
     expect(columnSize(2)).toEqual({ w: 100, h: 148 });
     expect(columnSize(3)).toEqual({ w: 148, h: 100 });
   });
@@ -138,11 +138,11 @@ describe('where the column goes (step 11)', () => {
     expect(focus).toEqual(page);
   });
 
-  it('iPad landscape, text focus: it moves up only as far as needed to stay above the input zone', () => {
+  it('a low landscape screen, text focus: it moves up only as far as needed to stay above the input zone', () => {
     const floor = 76 + ZONE_H;
-    const p = placeColumn(820, 8, floor);
+    const p = placeColumn(780, 8, floor);
     expect(p.columns).toBe(1);
-    expect(end(p)).toBe(zoneRect(1180, 820, { top: 64, bottom: 76 }).y);
+    expect(end(p)).toBe(zoneRect(1180, 780, { top: 64, bottom: 76 }).y);
     expect(placeColumn(1180, 8, floor)).toEqual(placeColumn(1180, 8, 0)); // portrait: the middle is above the zone anyway
   });
 
@@ -155,12 +155,12 @@ describe('where the column goes (step 11)', () => {
   });
 
   it('it does not run onto the minimap', () => {
-    const p = placeColumn(600, 168, 0);
+    const p = placeColumn(560, 168, 0);
     expect(p).toEqual({ columns: 1, top: 168 });
   });
 
   it('on a low screen it takes more columns and still fits between the ceiling and the floor', () => {
-    for (const [H, ceiling, floor, columns] of [[390, 168, 0, 2], [390, 8, 276, 3], [390, 8, 322, 6]] as const) {
+    for (const [H, ceiling, floor, columns] of [[390, 168, 0, 2], [390, 8, 276, 3], [390, 8, 322, 5]] as const) {
       const p = placeColumn(H, ceiling, floor);
       expect(p.columns).toBe(columns);
       expect(p.top).toBeGreaterThanOrEqual(ceiling);

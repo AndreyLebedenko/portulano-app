@@ -18,7 +18,7 @@ import { FOCUS_FRAME_COLOR } from '../src/app/focusView';
 import { renderPage } from '../src/app/pageView';
 import { PreviewManager } from '../src/app/previews';
 import {
-  ShowButton,
+  FrameTaker,
   deliverSnapshot,
   frameBox,
   snapshotArea,
@@ -480,25 +480,13 @@ describe('delivery', () => {
   });
 });
 
-describe('the button "Показать"', () => {
-  function fakeButton() {
-    const handlers: (() => void)[] = [];
-    const classes = new Set<string>();
-    const el = {
-      disabled: false,
-      addEventListener: (_: string, h: () => void) => void handlers.push(h),
-      classList: { toggle: (c: string, on: boolean) => void (on ? classes.add(c) : classes.delete(c)) },
-    };
-    return { el: el as unknown as HTMLButtonElement, click: () => handlers[0]!(), classes, raw: el };
-  }
-
+describe('the frames of "Показать"', () => {
   function make(delivery: DeliveryEnv, sc: SnapshotScene | null = scene({ page: pageWith().page })) {
-    const b = fakeButton();
     const messages: string[] = [];
     let redraws = 0;
     const e = fakeEnv();
-    const button = new ShowButton(b.el, () => sc, (m) => messages.push(m), () => redraws++, e.env, () => delivery);
-    return { b, button, messages, redraws: () => redraws, e };
+    const button = new FrameTaker(() => sc, (m) => messages.push(m), () => redraws++, e.env, () => delivery);
+    return { button, messages, redraws: () => redraws, e };
   }
 
   it('shares the frame, reports it, remembers size, time and delivery for the diagnostics, redraws the screen once', async () => {
@@ -511,7 +499,6 @@ describe('the button "Показать"', () => {
     expect(m.button.last).toMatchObject({ width: W * DPR, height: H * DPR, bytes: sent.size, delivery: 'shared', name: sent.name });
     expect(m.messages).toEqual(['Кадр отдан']);
     expect(m.redraws()).toBe(1);
-    expect(m.b.raw.disabled).toBe(false);
   });
 
   it('cancelling the system window is not an error', async () => {
@@ -525,7 +512,6 @@ describe('the button "Показать"', () => {
     const share = vi.fn(async () => {});
     const m = make({ share, canShare: () => true, download: vi.fn() });
     const first = m.button.show();
-    expect(m.b.raw.disabled).toBe(true);
     await m.button.show();
     await first;
     expect(share).toHaveBeenCalledTimes(1);
@@ -540,26 +526,13 @@ describe('the button "Показать"', () => {
     expect(download).not.toHaveBeenCalled();
   });
 
-  it('a frame that cannot be made is reported, the button works again', async () => {
+  it('a frame that cannot be made is reported, the next one is taken again', async () => {
     const m = make({ download: vi.fn() }, scene({ page: pageWith().page, mode: 'text', bars: { top: 64, bottom: H }, zoneH: ZONE_H }));
     await m.button.show();
     expect(m.messages[0]).toMatch(/^Кадр не получился: .*пуста/);
     expect(m.button.last?.delivery).toBe('failed');
-    expect(m.b.raw.disabled).toBe(false);
-  });
-
-  it('visible only with a page shown and a show going on', () => {
-    const m = make({ download: vi.fn() });
-    const visible = (ready: boolean, live: boolean) => {
-      m.button.setVisible(ready);
-      m.button.setLive(live);
-      return !m.b.classes.has('hidden');
-    };
-    expect([visible(false, false), visible(true, false), visible(false, true), visible(true, true), visible(true, false)]).toEqual([false, false, false, true, false]);
-    // a change of the page keeps what is known about the show
-    m.button.setLive(true);
-    m.button.setVisible(true);
-    expect(m.b.classes.has('hidden')).toBe(false);
+    await m.button.show();
+    expect(m.messages).toHaveLength(2);
   });
 
   it('while "Поделиться кадром" is running, a frame asked for the relay is not taken and nothing is reported', async () => {
@@ -568,7 +541,7 @@ describe('the button "Показать"', () => {
     const first = m.button.show();
     expect(await m.button.capture()).toBeNull();
     await first;
-    expect([m.e.sizes.length, m.messages, m.b.raw.disabled]).toEqual([1, ['Кадр отдан'], false]);
+    expect([m.e.sizes.length, m.messages]).toEqual([1, ['Кадр отдан']]);
   });
 });
 

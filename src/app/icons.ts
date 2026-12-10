@@ -34,6 +34,7 @@ const PATHS = {
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
   download: '<path d="M12 4v11M8 11l4 4 4-4M4.5 20h15"/>',
   newFrame: '<path d="M6 5l7 7-7 7M18 5v14"/>',
+  check: '<path d="M4.5 12.5l5 5 10-11"/>',
 } as const;
 
 export type IconName = keyof typeof PATHS;

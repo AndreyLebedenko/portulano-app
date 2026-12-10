@@ -9,7 +9,7 @@ import { RelayError } from './relayClient';
 
 export interface QueuedFrame {
   blob: Blob;
-  /** When the author pressed "Показать" (the clock of `tick`): the time to the answer of the relay is counted from it. */
+  /** When the author's hold of the send button ended (the clock of `tick`): the time to the answer of the relay is counted from it. */
   pressedAt: number;
 }
 

@@ -1,7 +1,8 @@
 // The push presentation in the app (step 9.3, Р-9.1, М-30, К-19): start and end of a show, the owner key,
-// the link for viewers, "Показать" → a frame to the relay (through the queue of frameQueue.ts), the state
-// shown on the buttons and in the diagnostics. Logic only: the buttons, the menu, the key dialog and the QR
-// screen are in showUi.ts, the frame itself comes from snapshot.ts, the talk to the relay is relayClient.ts.
+// the link for viewers, a held button of the pult → a frame to the relay (through the queue of frameQueue.ts),
+// the state shown on the pult and in the diagnostics. Logic only: the pult is showPult.ts, the window of the
+// show, the key dialog and the QR screen are in showUi.ts, the frame itself comes from snapshot.ts, the talk
+// to the relay is relayClient.ts.
 //
 // Rules this module keeps:
 //  - the owner key is pasted once; the relay checks it at once by creating the show with it; a good key is
@@ -16,7 +17,7 @@ import { FrameQueue, QUEUE_MAX, type QueueEnv, type QueuedFrame } from './frameQ
 import { RelayError, SHOW_TTL_MS, type RelayClient } from './relayClient';
 import type { ShowStore, StoredShow } from './showStore';
 
-/** What the buttons need to know. */
+/** What the pult and the window of the show need to know. */
 export interface ShowView {
   live: boolean;
   /** Frames the relay accepted. */
@@ -27,6 +28,10 @@ export interface ShowView {
   waiting: boolean;
   /** The address viewers open; null without a show. */
   link: string | null;
+  /** The screen is being turned into a frame right now. */
+  capturing: boolean;
+  /** The picture of the last frame the relay took; null without a show, before the first one and after a restart (the app keeps no pictures). */
+  frame: Blob | null;
 }
 
 export type MenuAction = 'start' | 'shareFrame' | 'copyLink' | 'shareLink' | 'qr' | 'end';
@@ -49,7 +54,7 @@ export interface ShowUi {
   /** The question before "Завершить показ" (the viewers lose the ribbon); `queued` frames have not got through. */
   confirmEnd(queued: number): boolean | Promise<boolean>;
   toast(message: string): void;
-  /** Opens the menu of the show button (`menu()` has its content). */
+  /** Opens the window of the show, or without a show the menu to start one (`menu()` has its content). */
   openMenu(): void;
   showQr(link: string): void;
   render(view: ShowView): void;
@@ -75,7 +80,7 @@ export interface ShowDeps {
   queueEnv: QueueEnv;
   /** Wall clock, ms since epoch (expiry of the show). */
   wall(): number;
-  /** Monotonic clock, ms (time from the press to the answer of the relay). */
+  /** Monotonic clock, ms (time from the end of the hold to the answer of the relay). */
   tick(): number;
 }
 
@@ -121,7 +126,7 @@ export function relayErrorText(e: unknown): string {
 
 interface LastRelay {
   n: number;
-  /** From the press of "Показать" to the answer of the relay, ms. */
+  /** From the end of the hold of the button to the answer of the relay, ms. */
   ms: number;
   attempts: number;
 }
@@ -133,6 +138,9 @@ export class ShowControl {
   private ending = false;
   private last: LastRelay | null = null;
   private droppedCount = 0;
+  private capturing = false;
+  /** The last delivered frame of this run of the app (the thumbnail of the pult). */
+  private frame: Blob | null = null;
   private persistWarned = false;
   private readonly queue: FrameQueue;
 
@@ -158,6 +166,8 @@ export class ShowControl {
       queued: this.queue.length,
       waiting: this.queue.state === 'waiting',
       link: s ? viewerUrl(this.d.platform.href(), s.id) : null,
+      capturing: this.capturing,
+      frame: s ? this.frame : null,
     };
   }
 
@@ -192,6 +202,7 @@ export class ShowControl {
   /** Back to "no show": the queue is dropped, the stored show is removed. */
   private async reset(): Promise<void> {
     this.show = null;
+    this.frame = null;
     this.queue.clear();
     this.last = null;
     this.droppedCount = 0;
@@ -245,15 +256,25 @@ export class ShowControl {
 
   // ---------- the buttons ----------
 
-  /** "Показать" (the item of "Меню"; during a show also the button of the column): without a show the menu, during a show the frame goes to the relay at once. */
-  async tap(): Promise<void> {
+  /** "Показать" of "Меню" and the thumbnail of the pult: the window of the show (without a show, the menu to start one). Never sends. */
+  open(): void {
+    this.d.ui.openMenu();
+  }
+
+  /** The button of the pult was held: the screen as it is now goes to the relay. Nothing without a show. */
+  async sendFrame(): Promise<void> {
     const show = this.show;
-    if (!show) {
-      this.d.ui.openMenu();
-      return;
-    }
+    if (!show || this.capturing) return;
     const pressedAt = this.d.tick();
-    const blob = await this.d.capture();
+    this.capturing = true;
+    this.render();
+    let blob: Blob | null;
+    try {
+      blob = await this.d.capture();
+    } finally {
+      this.capturing = false;
+      this.render();
+    }
     if (!blob) return;
     if (this.show !== show) {
       this.d.ui.toast('Показ закончился, пока снимался кадр: кадр не отправлен');
@@ -426,6 +447,7 @@ export class ShowControl {
     s.sent = Math.max(s.sent, answer.n);
     s.expiresAt = answer.t + SHOW_TTL_MS;
     this.last = { n: answer.n, ms: this.d.tick() - f.pressedAt, attempts };
+    this.frame = f.blob;
     this.render();
     void this.saveShow();
   }

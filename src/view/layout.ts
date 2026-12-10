@@ -138,8 +138,8 @@ export function placePanel(target: Rect, w: number, h: number, W: number, H: num
 export const COLUMN_BUTTON = 44;
 export const COLUMN_GAP = 4;
 export const COLUMN_PAD = 4;
-/** Places of the column: "Меню", "Выбор" / "Выйти из фокуса", "Отменить", "Повторить", "Вставить", "Показать". */
-export const COLUMN_SLOTS = 6;
+/** Places of the column: "Меню", "Выбор" / "Выйти из фокуса", "Отменить", "Повторить", "Вставить". */
+export const COLUMN_SLOTS = 5;
 
 export function columnSize(columns: number): { w: number; h: number } {
   const span = (n: number) => n * COLUMN_BUTTON + (n - 1) * COLUMN_GAP + 2 * COLUMN_PAD;
@@ -155,7 +155,7 @@ export interface ColumnPlace {
  * Where the column goes on a screen `H` high: in the middle of the screen, moved only as much as
  * needed to stay below `ceiling` (the minimap) and `floor` px above the bottom (the input zone of
  * text focus with its panel, and the on-screen keyboard). Where one column does not fit between the
- * two, the buttons stand in 2, 3 or 6 columns.
+ * two, the buttons stand in 2, 3 or 5 columns.
  */
 export function placeColumn(H: number, ceiling: number, floor: number): ColumnPlace {
   const free = H - floor - ceiling;

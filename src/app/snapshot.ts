@@ -207,57 +207,24 @@ export function snapshotLine(s: LastSnapshot | null): string {
   return `Последний кадр: ${s.width}×${s.height} px, ${kb} КБ, ${time}; ${how}${s.note ? ` (${s.note})` : ''}`;
 }
 
-/**
- * The button "Показать" of the column is there during a show only (one tap sends the frame); without a show the
- * item "Показать" of "Меню" does the job. false: the button never shows, the menu item is the only way.
- */
-export const SHOW_BUTTON_DURING_SHOW = true;
-
-/** The button "Показать": takes the frame of the scene and hands it out. The app only supplies the scene and a place for messages. */
-export class ShowButton {
+/** Takes the frame of the scene and hands it out: to the relay (`capture`) or to the system "Поделиться" (`show`). The app only supplies the scene and a place for messages. */
+export class FrameTaker {
   private busy = false;
-  private ready = false;
-  private live = false;
   last: LastSnapshot | null = null;
 
-  /**
-   * `onTap`: what a tap does (step 9.3: the menu of the show, or a frame to the relay). Without it a tap
-   * takes the frame and hands it to the system "Поделиться" / the download (step 9.1, `show()`).
-   */
   constructor(
-    private readonly button: HTMLButtonElement,
     private readonly scene: () => SnapshotScene | null,
     private readonly report: (message: string) => void,
     private readonly done: () => void,
     private readonly env: SnapshotEnv = domEnv,
     private readonly delivery: () => DeliveryEnv = browserDelivery,
-    onTap?: () => void,
-  ) {
-    button.addEventListener('click', () => (onTap ? onTap() : void this.show()));
-  }
-
-  /** A page is shown. */
-  setVisible(v: boolean): void {
-    this.ready = v;
-    this.showOrHide();
-  }
-
-  /** A show is going on. */
-  setLive(v: boolean): void {
-    this.live = v;
-    this.showOrHide();
-  }
-
-  private showOrHide(): void {
-    this.button.classList.toggle('hidden', !(this.ready && this.live && SHOW_BUTTON_DURING_SHOW));
-  }
+  ) {}
 
   /** One job at a time; a failure is reported and remembered for the diagnostics. */
   private async run<T>(job: (scene: SnapshotScene) => Promise<T>): Promise<T | null> {
     const scene = this.scene();
     if (this.busy || !scene) return null;
     this.busy = true;
-    this.button.disabled = true;
     try {
       return await job(scene);
     } catch (e) {
@@ -266,7 +233,6 @@ export class ShowButton {
       return null;
     } finally {
       this.busy = false;
-      this.button.disabled = false;
       this.done();
     }
   }

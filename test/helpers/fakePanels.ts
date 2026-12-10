@@ -19,7 +19,8 @@ export interface FakeNode {
   setAttribute(k: string, v: string): void;
   getAttribute(k: string): string | null;
   addEventListener(type: string, f: Listener): void;
-  fire(type: string): void;
+  /** `init`: the fields of the event (pointerId, clientX, key…). */
+  fire(type: string, init?: Record<string, unknown>): void;
   click(): void;
   /** As in the DOM, a node that already has a parent moves. */
   appendChild(c: FakeNode): FakeNode;
@@ -31,7 +32,7 @@ export interface FakeNode {
   getBoundingClientRect(): FakeNode['rect'];
 }
 
-type Listener = (e: { preventDefault(): void }) => void;
+type Listener = (e: { preventDefault(): void; [field: string]: unknown }) => void;
 
 export function fakeNode(title = ''): FakeNode {
   const cls = new Set<string>();
@@ -73,8 +74,8 @@ export function fakeNode(title = ''): FakeNode {
     addEventListener(type: string, f: Listener) {
       on.set(type, f);
     },
-    fire(type: string) {
-      on.get(type)?.({ preventDefault() {} });
+    fire(type: string, init: Record<string, unknown> = {}) {
+      on.get(type)?.({ preventDefault() {}, ...init });
     },
     click() {
       node.fire('click');
@@ -118,7 +119,6 @@ export function panelsRig(changed: () => void = () => {}) {
   vi.stubGlobal('document', { createElement: () => fakeNode() });
   const els = {
     column: fakeNode(),
-    show: fakeNode('Показать'),
     penbar: fakeNode(),
     pagebar: fakeNode(),
     textbar: fakeNode(),

@@ -16,22 +16,22 @@ const update = (r: Rig, mode: BarMode, o: { ready?: boolean; undo?: boolean; red
   r.bars.update(mode, o.ready ?? true, o.undo ?? false, o.redo ?? false, false, false, o.paste ?? false, false);
 
 describe('the column at the right edge', () => {
-  it('the order, with "Выйти из фокуса" at the place of "Выбор" and "Показать" last', () => {
+  it('the order, with "Выйти из фокуса" at the place of "Выбор"; no button of a show here', () => {
     const r = panelsRig();
-    expect(titles(r.column)).toEqual(['Меню', 'Выбор', 'Выйти из фокуса', 'Отменить', 'Повторить', 'Вставить', 'Показать']);
+    expect(titles(r.column)).toEqual(['Меню', 'Выбор', 'Выйти из фокуса', 'Отменить', 'Повторить', 'Вставить']);
   });
 
   it('what is shown outside focus, in canvas focus and in text focus', () => {
     const r = panelsRig();
     update(r, 'page', { paste: true });
-    expect(shownTitles(r.column)).toEqual(['Меню', 'Выбор', 'Отменить', 'Повторить', 'Вставить', 'Показать']);
+    expect(shownTitles(r.column)).toEqual(['Меню', 'Выбор', 'Отменить', 'Повторить', 'Вставить']);
     update(r, 'canvas', { paste: true });
-    expect(shownTitles(r.column)).toEqual(['Меню', 'Выйти из фокуса', 'Отменить', 'Повторить', 'Вставить', 'Показать']);
+    expect(shownTitles(r.column)).toEqual(['Меню', 'Выйти из фокуса', 'Отменить', 'Повторить', 'Вставить']);
     update(r, 'text', { paste: true });
-    expect(shownTitles(r.column)).toEqual(['Меню', 'Выйти из фокуса', 'Отменить', 'Повторить', 'Показать']);
+    expect(shownTitles(r.column)).toEqual(['Меню', 'Выйти из фокуса', 'Отменить', 'Повторить']);
   });
 
-  it('"Вставить" and "Показать" keep their places while hidden (the class that style.css turns invisible)', () => {
+  it('"Вставить" keeps its place while hidden (the class that style.css turns invisible)', () => {
     const r = panelsRig();
     update(r, 'page');
     expect(shown(by(r.column, 'Вставить'))).toBe(false);
@@ -65,9 +65,9 @@ describe('the column at the right edge', () => {
 
   it('it is put by placeColumn, the menu at the same height, and reports the strip it takes', () => {
     const r = panelsRig();
-    r.column.rect = { width: 52, height: 292, left: 1120, top: 264 };
+    r.column.rect = { width: 52, height: 244, left: 1120, top: 288 };
     expect(r.bars.layoutColumn(1180, 820, 168, 0)).toBe(68);
-    expect([r.column.style.top, r.menu.style.top, r.column.style.gridTemplateColumns]).toEqual(['264px', '264px', 'repeat(1, 44px)']);
+    expect([r.column.style.top, r.menu.style.top, r.column.style.gridTemplateColumns]).toEqual(['288px', '288px', 'repeat(1, 44px)']);
     r.column.rect = { width: 148, height: 100, left: 696, top: 8 };
     expect(r.bars.layoutColumn(852, 390, 8, 276)).toBe(164);
     expect(r.column.style.gridTemplateColumns).toBe('repeat(3, 44px)');
@@ -94,11 +94,9 @@ describe('the bottom panels', () => {
     const all = [r.column, r.pagebar, r.penbar, r.textbar].flatMap(buttons);
     for (const b of all) {
       expect(b.innerHTML).toMatch(/<svg|class="dot"/);
-      if (b === (r.show as unknown as FakeNode)) continue; // its name is in index.html
       expect(b.getAttribute('aria-label')).toBe(b.title);
       expect(b.title).not.toBe('');
     }
-    expect(r.show.innerHTML).toBe(icon('show'));
     expect(icon('undo')).toContain('stroke="currentColor"');
   });
 });
