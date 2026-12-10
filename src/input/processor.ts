@@ -1,5 +1,5 @@
 // Input state machine: normalized pointer events → pen stroke events and touch
-// gestures, with palm rejection, double-tap and extrapolation. Pure, no DOM.
+// gestures, with palm rejection, tap, double-tap and extrapolation. Pure, no DOM.
 
 import { DoubleTapDetector, TAP_SLOP, isTap } from './doubleTap';
 import { extrapolate } from './extrapolate';
@@ -175,9 +175,9 @@ export class InputProcessor {
         if (this.gestureActive) {
           out.push({ type: 'gestureEnd' });
         } else if (raw.phase === 'up' && !this.multi && isTap(t.maxMoved, raw.t - t.startT)) {
-          if (this.dbl.tap({ x: t.startX, y: t.startY, downT: t.startT, upT: raw.t })) {
-            out.push({ type: 'doubleTap', x: t.startX, y: t.startY });
-          }
+          // The first tap of a pair goes out at once; the second one goes out as the double-tap only.
+          const second = this.dbl.tap({ x: t.startX, y: t.startY, downT: t.startT, upT: raw.t });
+          out.push({ type: second ? 'doubleTap' : 'tap', x: t.startX, y: t.startY });
         }
         this.resetTouchSequence();
         return out;

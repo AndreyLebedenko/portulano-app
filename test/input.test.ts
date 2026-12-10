@@ -150,7 +150,7 @@ describe('InputProcessor: palm rejection', () => {
     ip.handle(raw('down', 1, 'pen', 0, 0, 60));
     ip.handle(raw('up', 1, 'pen', 0, 0, 70));
     ip.handle(raw('down', 11, 'touch', 100, 100, 380));
-    expect(ip.handle(raw('up', 11, 'touch', 100, 100, 400))).toEqual([]);
+    expect(types(ip.handle(raw('up', 11, 'touch', 100, 100, 400)))).toEqual(['tap']);
   });
 });
 
@@ -184,10 +184,10 @@ describe('InputProcessor: gestures', () => {
     expect(ip.handle(raw('move', 12, 'touch', 80, 80, 3))).toEqual([]);
   });
 
-  it('double-tap with a finger', () => {
+  it('a finger tap goes out at once, the second one of a pair as the double-tap only', () => {
     const ip = new InputProcessor();
-    ip.handle(raw('down', 10, 'touch', 100, 100, 0));
-    expect(ip.handle(raw('up', 10, 'touch', 102, 101, 60))).toEqual([]);
+    expect(ip.handle(raw('down', 10, 'touch', 100, 100, 0))).toEqual([]);
+    expect(ip.handle(raw('up', 10, 'touch', 102, 101, 60))).toEqual([{ type: 'tap', x: 100, y: 100 }]);
     ip.handle(raw('down', 11, 'touch', 110, 105, 200));
     expect(ip.handle(raw('up', 11, 'touch', 110, 105, 260))).toEqual([{ type: 'doubleTap', x: 110, y: 105 }]);
   });
@@ -207,6 +207,20 @@ describe('InputProcessor: gestures', () => {
     ip2.handle(raw('down', 12, 'touch', 160, 100, 105));
     ip2.handle(raw('up', 12, 'touch', 160, 100, 120));
     expect(types(ip2.handle(raw('up', 11, 'touch', 100, 100, 130)))).toEqual(['gestureEnd']);
+  });
+
+  it('no tap: a cancelled touch, two fingers that did not move, the mouse', () => {
+    const ip = new InputProcessor();
+    ip.handle(raw('down', 10, 'touch', 100, 100, 0));
+    expect(ip.handle(raw('cancel', 10, 'touch', 100, 100, 50))).toEqual([]);
+
+    ip.handle(raw('down', 11, 'touch', 100, 100, 1000));
+    ip.handle(raw('down', 12, 'touch', 160, 100, 1005));
+    expect(ip.handle(raw('up', 11, 'touch', 100, 100, 1050))).toEqual([]);
+    expect(types(ip.handle(raw('up', 12, 'touch', 160, 100, 1060)))).toEqual(['gestureEnd']);
+
+    ip.handle(raw('down', 1, 'mouse', 100, 100, 2000));
+    expect(types(ip.handle(raw('up', 1, 'mouse', 100, 100, 2050)))).toEqual(['penUp']);
   });
 
   it('a long press is not a tap', () => {

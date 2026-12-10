@@ -114,7 +114,7 @@ export const titles = (bar: FakeNode) => buttons(bar).map((c) => c.title);
 export const shownTitles = (bar: FakeNode) => buttons(bar).filter(shown).map((c) => c.title);
 
 /** The panels on fake elements; `calls` lists the actions in the order of the taps, `changes` counts the changes of tools. */
-export function panelsRig() {
+export function panelsRig(changed: () => void = () => {}) {
   vi.stubGlobal('document', { createElement: () => fakeNode() });
   const els = {
     column: fakeNode(),
@@ -132,7 +132,7 @@ export function panelsRig() {
   const act = (name: string) => () => void calls.push(name);
   const tools = initialTools();
   const state = { changes: 0 };
-  const bars = new Toolbars(tools, els as unknown as ToolbarElements, () => void state.changes++, {
+  const bars = new Toolbars(tools, els as unknown as ToolbarElements, () => (state.changes++, changed()), {
     undo: act('undo'),
     redo: act('redo'),
     deleteWord: act('delete'),

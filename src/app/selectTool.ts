@@ -125,6 +125,7 @@ class BlockDrag implements PenGesture {
 export class SelectTool {
   private _selected: Block | null = null;
   private drag: BlockDrag | null = null;
+  private barTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     private readonly host: SelectHost,
@@ -156,6 +157,13 @@ export class SelectTool {
     if (obj === this._selected) return;
     this._selected = obj;
     this.host.redrawMain();
+  }
+
+  /** The panel lets touches through to the sheet for `ms` (a finger tap has just selected, a second one may follow). */
+  holdBar(ms: number): void {
+    this.bar.classList.add('passthrough');
+    if (this.barTimer !== null) clearTimeout(this.barTimer);
+    this.barTimer = setTimeout(() => this.bar.classList.remove('passthrough'), ms);
   }
 
   clear(): void {

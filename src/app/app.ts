@@ -3,7 +3,8 @@
 // toolbars.ts, the minimap in minimapView.ts, loading/saving in session.ts, pen
 // gestures in penTools.ts / selectTool.ts / lassoTool.ts (in canvas focus and, for annotations, on the page), text focus and its input
 // zone in textFocus.ts, the keyboard of a text block in keyboardInput.ts, copy and paste of blocks and of
-// the strokes of the lasso (of a canvas or of the page) in clipboardController.ts; logic lives in the pure modules (model/, view/, ink/, input/).
+// the strokes of the lasso (of a canvas or of the page) in clipboardController.ts, the finger tap that picks "Выбор"
+// in tapSelect.ts; logic lives in the pure modules (model/, view/, ink/, input/).
 
 import type { Stroke } from '../ink/stroke';
 import { InputLayer } from '../input/dom';
@@ -53,8 +54,9 @@ import { PageStore } from './storage';
 import { shortcutKey } from './shortcuts';
 import { ShowUi, createShowControl } from './showUi';
 import { ShowButton, type SnapshotScene } from './snapshot';
+import { TapSelect, type TapSelectHost } from './tapSelect';
 import { TextFocus } from './textFocus';
-import { Toast, Toolbars, initialTools, renderCrumbs, type PageTool } from './toolbars';
+import { Toast, Toolbars, initialTools, renderCrumbs } from './toolbars';
 
 const FOCUS_ANIM_MS = 350;
 const CRUMB_ANIM_MS = 300;
@@ -148,6 +150,8 @@ export class App {
     (_o, line) => (this.pageCam = revealEnd(this.pageCam, line, this.H, this.bars, this.zoneH())),
     () => this.refreshButtons(),
   );
+  /** A finger tap on the page: "Выбор" on a block, back to the tool of before on empty space. */
+  private readonly tapSelect = new TapSelect(this.makeTapSelectHost());
   /** The hidden field of the keyboard (step 3.5): an external keyboard types at once, the "Клавиатура" button raises the on-screen one. */
   private readonly keyboard = new KeyboardController({
     target: this.text,
@@ -566,13 +570,13 @@ export class App {
           this.mainDirty = true;
         }
         break;
-      case 'doubleTap': {
-        // Canvas focus: the whole work area is the canvas, double-tap does nothing; text focus: outside the block and zone it leaves.
-        const hit = this.focus ? null : this.session.page.hit(toWorld(this.pageCam, e));
-        if (hit) this.enterFocus(hit, now);
-        else if (this.text.exitsOnDoubleTap(e, this.pageCam)) this.exitFocus(now);
+      case 'tap':
+        this.tapSelect.input(e);
         break;
-      }
+      case 'doubleTap':
+        // Outside focus a block is entered. Canvas focus: the whole work area is the canvas, double-tap does nothing; text focus: outside the block and zone it leaves.
+        if (!this.tapSelect.input(e) && this.text.exitsOnDoubleTap(e, this.pageCam)) this.exitFocus(now);
+        break;
     }
   }
 
@@ -627,17 +631,10 @@ export class App {
   private toNewCanvas(): void {
     const obj = this.lasso.toNewCanvas();
     if (!obj) return;
-    this.usePageTool('select');
+    this.tapSelect.switchTo('select');
     this.select.select(obj);
     this.keepVector = obj; // vectors until its first preview, so the strokes do not blink out
     this.updateUi();
-  }
-
-  /** Sets the page tool from code; the selection of another tool goes, as on a tap on the panel. */
-  private usePageTool(tool: PageTool): void {
-    this.toolbars.state.pageTool = tool;
-    if (tool !== 'select') this.select.clear();
-    if (tool !== 'lasso') this.lasso.clear();
   }
 
   private refuse(msg: string): void {
@@ -650,7 +647,7 @@ export class App {
     const created = text ? createText(page, c) : createBlock(page, { x: c.x - NEW_CANVAS_W / 2, y: c.y - NEW_CANVAS_H / 2, w: NEW_CANVAS_W, h: NEW_CANVAS_H });
     this.gesture = CONSUMED;
     if (!created) return this.toast(`Здесь нельзя: страница не больше ${CEILING}`);
-    this.toolbars.state.pageTool = 'quickPen';
+    this.tapSelect.switchTo('quickPen');
     this.record(created.cmd);
     this.updateUi();
   }
@@ -702,6 +699,32 @@ export class App {
     };
   }
 
+  private makeTapSelectHost(): TapSelectHost {
+    const app = this;
+    return {
+      get tools() {
+        return app.toolbars.state;
+      },
+      get select() {
+        return app.select;
+      },
+      get lasso() {
+        return app.lasso;
+      },
+      get page() {
+        return app.page;
+      },
+      get pageCam() {
+        return app.pageCam;
+      },
+      get inFocus() {
+        return app.focus !== null;
+      },
+      enterFocus: (o) => app.enterFocus(o, performance.now()),
+      changed: () => app.updateUi(),
+    };
+  }
+
   private makeClipboardHost(): ClipboardHost {
     const app = this;
     return {
@@ -720,7 +743,7 @@ export class App {
       deleteSelected: () => app.select.deleteSelected(),
       record: (cmd, scope) => app.record(cmd, scope),
       showPasted: (objs) => {
-        app.usePageTool('select'); // the pasted block is selected and can be dragged at once
+        app.tapSelect.switchTo('select'); // the pasted block is selected and can be dragged at once
         app.select.select(objs[objs.length - 1] ?? null);
         app.updateUi();
       },
@@ -737,7 +760,7 @@ export class App {
       showPastedItems: (sheet, groups) => {
         // The pasted strokes are selected and can be dragged at once.
         if (app.focus) app.toolbars.state.focusTool = 'lasso';
-        else app.usePageTool('lasso');
+        else app.tapSelect.switchTo('lasso');
         app.lasso.select(sheet, groups.filter((g) => g.kind === STROKE_KIND).flatMap((g) => g.items as Stroke[]));
         app.updateUi();
       },
@@ -895,6 +918,7 @@ export class App {
 
   private toolsChanged(): void {
     const t = this.toolbars.state;
+    this.tapSelect.userChose();
     if (t.pageTool !== 'select') this.select.clear();
     if ((this.focus ? t.focusTool : t.pageTool) !== 'lasso') this.lasso.clear();
     this.updateUi();

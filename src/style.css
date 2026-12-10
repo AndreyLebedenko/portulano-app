@@ -247,6 +247,11 @@ button:disabled {
   box-shadow: 0 1px 6px rgba(0, 0, 0, 0.25);
 }
 
+/* Just after a finger tap selected a block: the second tap of a double-tap goes to the sheet (app/tapSelect.ts). */
+#selbar.passthrough {
+  pointer-events: none;
+}
+
 #column button.on,
 #penbar button.on,
 #pagebar button.on,

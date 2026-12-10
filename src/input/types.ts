@@ -42,4 +42,6 @@ export type InputEvent =
   | { type: 'gestureEnd' }
   /** The gesture was cancelled by palm rejection: the receiver should undo its effect. */
   | { type: 'gestureCancel' }
+  /** A finger tap (screen point where the finger went down); the second tap of a double-tap is `doubleTap` instead. */
+  | { type: 'tap'; x: number; y: number }
   | { type: 'doubleTap'; x: number; y: number };
