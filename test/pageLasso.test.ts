@@ -6,6 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClipboardController, type ClipboardHost, type KeyLike } from '../src/app/clipboardController';
 import { ClipboardStore } from '../src/app/clipboardStore';
+import { icon } from '../src/app/icons';
 import { LassoTool } from '../src/app/lassoTool';
 import { EraseGesture, InkGesture, gestureAfterCommand, type PenGesture, type PenHost } from '../src/app/penTools';
 import { SelectTool, type SelectHost } from '../src/app/selectTool';
@@ -25,10 +26,10 @@ import { MIN_BLOCK_H, MIN_BLOCK_W } from '../src/model/placement';
 import { toScreen, type Camera, type Rect, type Vec } from '../src/view/camera';
 import { LASSO_PAD_PX } from '../src/view/lassoFrame';
 import { localArea } from '../src/view/layout';
-import { by, panelsRig, shown, titles } from './helpers/fakePanels';
+import { by, fakeNode, panelsRig, shown, titles } from './helpers/fakePanels';
 import { memoryMeta } from './helpers/fakeShow';
 
-beforeEach(() => vi.stubGlobal('document', { createElement: () => ({ addEventListener() {}, textContent: '' }) }));
+beforeEach(() => vi.stubGlobal('document', { createElement: () => ({ addEventListener() {}, setAttribute() {}, textContent: '' }) }));
 afterEach(() => vi.unstubAllGlobals());
 
 /** A stroke 30 × 12 from (x, y), 2 wide; the coordinates are multiples of the step. */
@@ -926,10 +927,37 @@ describe('the keys while a dialog or a menu is open', () => {
   });
 });
 
+describe('the panel of the selection', () => {
+  function build() {
+    const bar = fakeNode();
+    vi.stubGlobal('document', { createElement: () => fakeNode() });
+    const calls: string[] = [];
+    const act = (name: string) => () => void calls.push(name);
+    const lasso = new LassoTool({ redrawMain() {} } as unknown as PenHost, bar as unknown as HTMLElement, { copy: act('copy'), cut: act('cut'), duplicate: act('duplicate'), toCanvas: act('toCanvas') });
+    const deleted = vi.spyOn(lasso, 'deleteSelected');
+    return { bar, calls, deleted };
+  }
+
+  it('pictograms without labels, the names in aria-label and title, in this order', () => {
+    const { bar } = build();
+    const expected = [['Копировать', 'copy'], ['Вырезать', 'cut'], ['Дублировать', 'duplicate'], ['В новый canvas', 'toCanvas'], ['Удалить', 'delete']] as const;
+    expect(bar.children.map((b) => [b.title, b.getAttribute('aria-label'), b.innerHTML, b.textContent, b.className])).toEqual(
+      expected.map(([label, name]) => [label, label, icon(name), '', 'icon']),
+    );
+  });
+
+  it('each does its own command', () => {
+    const { bar, calls, deleted } = build();
+    for (const b of bar.children) b.click();
+    expect(calls).toEqual(['copy', 'cut', 'duplicate', 'toCanvas']);
+    expect(deleted).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('the panels', () => {
   it('"Лассо" stands after "Быстрое перо", its style and "Ластик" on the page panel and picks the tool', () => {
     const r = panelsRig();
-    expect(titles(r.pagebar)).toEqual(['Быстрое перо', 'Стиль пера', 'Ластик', 'Лассо', 'Выделить всё']);
+    expect(titles(r.pagebar)).toEqual(['Быстрое перо', 'Стиль пера', 'Ластик', 'Лассо', 'Выделить всё', 'Новый canvas', 'Новый текст']);
     expect(titles(r.penbar)).toEqual(['Перо', 'Стиль пера', 'Ластик', 'Лассо', 'Выделить всё']);
     by(r.pagebar, 'Лассо').click();
     expect(r.tools.pageTool).toBe('lasso');

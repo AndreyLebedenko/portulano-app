@@ -8,6 +8,7 @@ import { WBPAGE_EXT, readWbpage, writeWbpage } from '../format/wbpage';
 import { decodeInk } from '../ink/codec';
 import { Page } from '../model/page';
 import { download } from './fileDownload';
+import { iconButton } from './icons';
 import { replaceUserPage, type PageSession } from './session';
 import { measureTyped } from './textMetrics';
 import { renderThumb } from './thumb';
@@ -48,10 +49,7 @@ export class PageTransfer {
     exportBtn: HTMLElement,
     importBtn: HTMLElement,
   ) {
-    this.shareBtn = document.createElement('button');
-    this.shareBtn.textContent = 'Поделиться файлом';
-    this.shareBtn.classList.add('hidden');
-    this.shareBtn.addEventListener('click', () => void this.sharePending());
+    this.shareBtn = iconButton('Поделиться файлом', 'share', () => void this.sharePending(), 'hidden');
     exportBtn.after(this.shareBtn);
     // No `accept`: iPadOS greys out files with an unknown extension such as .wbpage.
     this.picker = document.createElement('input');
@@ -87,7 +85,7 @@ export class PageTransfer {
           if (e instanceof DOMException && e.name === 'AbortError') return this.host.report('Выгрузка отменена.');
           // Typically NotAllowedError: the tap is "too old" after preparing the file.
           this.setPending(file);
-          this.host.report(`Файл готов (${info}). Нажмите «Поделиться файлом».`);
+          this.host.report(`Файл готов (${info}). Нажмите кнопку со значком «Поделиться» (стрелка вверх).`);
         }
       } else {
         download(file);

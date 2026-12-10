@@ -245,7 +245,7 @@ export class ShowControl {
 
   // ---------- the buttons ----------
 
-  /** "Показать": without a show the menu, during a show the frame goes to the relay at once. */
+  /** "Показать" (the item of "Меню"; during a show also the button of the column): without a show the menu, during a show the frame goes to the relay at once. */
   async tap(): Promise<void> {
     const show = this.show;
     if (!show) {

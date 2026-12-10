@@ -1,12 +1,12 @@
-// Step 11 (Р-5.6): the compact panels. What stands where in each mode, the panel of "Стиль пера", "Меню",
-// the place of the column, and the diagnostics panel that the menu opens.
+// Step 11 (Р-5.6): the compact panels. What stands where in each mode, the group of the new blocks, the panel of
+// "Стиль пера", "Меню", the place of the column, and the diagnostics panel that the menu opens.
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DiagPanel, type DiagHost } from '../src/app/diagPanel';
 import { icon } from '../src/app/icons';
 import { colorHex, COLORS, WIDTHS_PX } from '../src/app/scene';
 import type { BarMode } from '../src/app/toolbars';
-import { by, fakeNode, panelsRig, shown, shownTitles, titles, type FakeNode } from './helpers/fakePanels';
+import { buttons, by, fakeNode, panelsRig, shown, shownTitles, titles, type FakeNode } from './helpers/fakePanels';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -91,8 +91,8 @@ describe('the bottom panels', () => {
   it('every button is a pictogram with its name in aria-label and title, drawn in currentColor', () => {
     const r = panelsRig();
     update(r, 'page');
-    const buttons = [r.column, r.pagebar, r.penbar, r.textbar].flatMap((b) => b.children);
-    for (const b of buttons) {
+    const all = [r.column, r.pagebar, r.penbar, r.textbar].flatMap(buttons);
+    for (const b of all) {
       expect(b.innerHTML).toMatch(/<svg|class="dot"/);
       if (b === (r.show as unknown as FakeNode)) continue; // its name is in index.html
       expect(b.getAttribute('aria-label')).toBe(b.title);
@@ -100,6 +100,62 @@ describe('the bottom panels', () => {
     }
     expect(r.show.innerHTML).toBe(icon('show'));
     expect(icon('undo')).toContain('stroke="currentColor"');
+  });
+});
+
+describe('"Новый canvas" and "Новый текст" on the page panel', () => {
+  const NEW = [['Новый canvas', 'newCanvas'], ['Новый текст', 'newText']] as const;
+  const lit = (r: Rig) => buttons(r.pagebar).filter((b) => b.classList.contains('on')).map((b) => b.title);
+
+  it('a group of their own after the pen tools, canvas first; pictograms without labels', () => {
+    const r = panelsRig();
+    expect(r.pagebar.children.map((g) => [g.className, titles(g)])).toEqual([
+      ['group', ['Быстрое перо', 'Стиль пера', 'Ластик', 'Лассо', 'Выделить всё']],
+      ['group', ['Новый canvas', 'Новый текст']],
+    ]);
+    for (const [label, tool] of NEW) {
+      const b = by(r.pagebar, label);
+      expect([b.innerHTML, b.getAttribute('aria-label'), b.textContent]).toEqual([icon(tool), label, '']);
+    }
+  });
+
+  it('they are on the page panel only: not in the column, the menu, the pen panel or the text panel', () => {
+    const r = panelsRig();
+    for (const bar of [r.column, r.menu, r.penbar, r.textbar]) {
+      for (const [label] of NEW) expect(titles(bar)).not.toContain(label);
+    }
+  });
+
+  for (const [label, tool] of NEW) {
+    it(`"${label}": picks the tool and is highlighted until the block is put; "Меню" keeps its own pictogram`, () => {
+      const r = panelsRig();
+      update(r, 'page');
+      by(r.pagebar, label).click();
+      update(r, 'page');
+      expect([r.tools.pageTool, r.state.changes, lit(r)]).toEqual([tool, 1, [label]]);
+      expect([by(r.column, 'Меню').innerHTML, by(r.column, 'Меню').classList.contains('on')]).toEqual([icon('menu'), false]);
+      r.tools.pageTool = 'quickPen'; // app.ts after the block is put
+      update(r, 'page');
+      expect(lit(r)).toEqual(['Быстрое перо']);
+    });
+  }
+
+  it('another tool takes the highlight over', () => {
+    const r = panelsRig();
+    update(r, 'page');
+    by(r.pagebar, 'Новый текст').click();
+    by(r.pagebar, 'Ластик').click();
+    update(r, 'page');
+    expect([r.tools.pageTool, lit(r)]).toEqual(['eraser', ['Ластик']]);
+  });
+
+  it('picking one closes the panel of "Стиль пера"', () => {
+    const r = panelsRig();
+    update(r, 'page');
+    by(r.pagebar, 'Стиль пера').click();
+    by(r.pagebar, 'Новый canvas').click();
+    update(r, 'page');
+    expect(shown(r.stylebar)).toBe(false);
   });
 });
 
@@ -189,20 +245,30 @@ describe('"Меню"', () => {
   const button = (r: Rig) => by(r.column, 'Меню');
   const open = (r: Rig) => [shown(r.menu), shown(r.backdrop)];
 
-  it('opens a list of pictograms with labels; outside focus new canvas, new text and diagnostics, in focus diagnostics only', () => {
+  it('opens a list of pictograms with labels: "Показать" and "Диагностика", the same in every mode', () => {
     const r = panelsRig();
     update(r, 'page');
     expect(open(r)).toEqual([false, false]);
     button(r).click();
     expect(open(r)).toEqual([true, true]);
-    expect(shownTitles(r.menu)).toEqual(['Новый canvas', 'Новый текст', 'Диагностика']);
     for (const i of r.menu.children) expect(i.innerHTML).toMatch(new RegExp(`^<svg.*</svg><span>${i.title}</span>$`));
-    for (const mode of ['canvas', 'text'] as const) {
+    expect(r.menu.children[0]!.innerHTML).toContain(icon('show'));
+    for (const mode of ['page', 'canvas', 'text'] as const) {
       update(r, mode);
-      expect(open(r)).toEqual([false, false]); // a change of mode closes it
-      button(r).click();
-      expect(shownTitles(r.menu)).toEqual(['Диагностика']);
+      if (mode !== 'page') {
+        expect(open(r)).toEqual([false, false]); // a change of mode closes it
+        button(r).click();
+      }
+      expect(shownTitles(r.menu)).toEqual(['Показать', 'Диагностика']);
     }
+  });
+
+  it('"Показать" of the menu closes the list and calls the action of the show', () => {
+    const r = panelsRig();
+    update(r, 'canvas');
+    button(r).click();
+    by(r.menu, 'Показать').click();
+    expect([open(r), r.calls]).toEqual([[false, false], ['show']]);
   });
 
   it('closes on a touch outside it, on a second tap of its button and on a pick', () => {
@@ -217,37 +283,6 @@ describe('"Меню"', () => {
     button(r).click();
     by(r.menu, 'Диагностика').click();
     expect([open(r), r.calls, r.tools.pageTool]).toEqual([[false, false], ['diagnostics'], 'quickPen']);
-  });
-
-  for (const [label, tool] of [['Новый canvas', 'newCanvas'], ['Новый текст', 'newText']] as const) {
-    it(`"${label}": the button shows its pictogram, highlighted, until the block is put`, () => {
-      const r = panelsRig();
-      update(r, 'page');
-      expect(button(r).innerHTML).toBe(icon('menu'));
-      button(r).click();
-      by(r.menu, label).click();
-      update(r, 'page');
-      expect([r.tools.pageTool, r.state.changes, open(r)]).toEqual([tool, 1, [false, false]]);
-      expect([button(r).innerHTML, button(r).classList.contains('on')]).toEqual([icon(tool), true]);
-      expect(by(r.menu, label).classList.contains('on')).toBe(true);
-      expect(r.pagebar.children.filter((c) => c.classList.contains('on'))).toEqual([]);
-      update(r, 'canvas'); // a double tap into focus: the page tool is not what the pen does there
-      expect([button(r).innerHTML, button(r).classList.contains('on')]).toEqual([icon('menu'), false]);
-      update(r, 'page');
-      expect(button(r).innerHTML).toBe(icon(tool));
-      r.tools.pageTool = 'quickPen'; // app.ts after the block is put
-      update(r, 'page');
-      expect([button(r).innerHTML, button(r).classList.contains('on')]).toEqual([icon('menu'), false]);
-    });
-  }
-
-  it('another tool takes the pictogram off', () => {
-    const r = panelsRig();
-    update(r, 'page');
-    by(r.menu, 'Новый текст').click();
-    by(r.pagebar, 'Ластик').click();
-    update(r, 'page');
-    expect([button(r).innerHTML, button(r).classList.contains('on')]).toEqual([icon('menu'), false]);
   });
 });
 

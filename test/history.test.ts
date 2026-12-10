@@ -290,7 +290,7 @@ function fakeHost(page: Page, log: { cmd: Command; scope?: Block }[]): SelectHos
 
 describe('gestures record one history step per touch', () => {
   const fakeEl = () => ({ appendChild() {}, classList: { toggle() {} }, style: {}, offsetWidth: 0, offsetHeight: 0 }) as unknown as HTMLElement;
-  beforeEach(() => vi.stubGlobal('document', { createElement: () => ({ addEventListener() {}, textContent: '' }) }));
+  beforeEach(() => vi.stubGlobal('document', { createElement: () => ({ addEventListener() {}, setAttribute() {}, textContent: '' }) }));
   afterEach(() => vi.unstubAllGlobals());
 
   it('an eraser touch that erases several strokes is one step', () => {

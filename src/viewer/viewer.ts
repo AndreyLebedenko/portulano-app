@@ -1,8 +1,9 @@
 // The page of a viewer (step 9.3): the last frame large, a ribbon of thumbnails below it (new ones on the right),
 // a tap on a thumbnail opens that frame, "Download" saves its PNG, "New frame →" appears while an earlier frame
-// is open (the words are in the viewer's language, i18n.ts). All decisions are in viewerModel.ts; this module draws the model.
+// is open (both are pictograms; their names, in the viewer's language (i18n.ts), are in aria-label and title). All decisions are in viewerModel.ts; this module draws the model.
 // Needs a browser; checked in Safari, Chrome and Firefox by hand (README).
 
+import { iconButton } from '../app/icons';
 import type { ViewerStrings } from './i18n';
 import { statusMessage, type ViewerModel } from './viewerModel';
 
@@ -30,7 +31,9 @@ export function mountViewer(root: HTMLElement, model: ViewerModel, host: ViewerH
   const bar = el('header', 'bar');
   const status = el('span', 'status');
   const counter = el('span', 'counter');
-  const download = el('button', 'download', t.download);
+  const download = iconButton(t.download, 'download', () => {
+    if (model.selected !== null) void downloadFrame(model.selected);
+  }, 'download');
   download.type = 'button';
   bar.append(status, counter, download);
 
@@ -42,7 +45,7 @@ export function mountViewer(root: HTMLElement, model: ViewerModel, host: ViewerH
   // CORS headers, and the same address then cannot be read by fetch (the relay answers with them only to a request that has an Origin).
   img.crossOrigin = 'anonymous';
   const message = el('div', 'message');
-  const fresh = el('button', 'fresh', t.newFrame);
+  const fresh = iconButton(t.newFrame, 'newFrame', () => model.showLatest(), 'fresh');
   fresh.type = 'button';
   stage.append(img, message, fresh);
 
@@ -152,10 +155,6 @@ export function mountViewer(root: HTMLElement, model: ViewerModel, host: ViewerH
       window.open(url, '_blank', 'noopener'); // the browser's own "save image"
     }
   }
-  download.addEventListener('click', () => {
-    if (model.selected !== null) void downloadFrame(model.selected);
-  });
-  fresh.addEventListener('click', () => model.showLatest());
 
   function render(): void {
     const text = statusMessage(model.status, t);

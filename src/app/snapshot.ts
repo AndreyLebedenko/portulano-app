@@ -207,9 +207,17 @@ export function snapshotLine(s: LastSnapshot | null): string {
   return `Последний кадр: ${s.width}×${s.height} px, ${kb} КБ, ${time}; ${how}${s.note ? ` (${s.note})` : ''}`;
 }
 
+/**
+ * The button "Показать" of the column is there during a show only (one tap sends the frame); without a show the
+ * item "Показать" of "Меню" does the job. false: the button never shows, the menu item is the only way.
+ */
+export const SHOW_BUTTON_DURING_SHOW = true;
+
 /** The button "Показать": takes the frame of the scene and hands it out. The app only supplies the scene and a place for messages. */
 export class ShowButton {
   private busy = false;
+  private ready = false;
+  private live = false;
   last: LastSnapshot | null = null;
 
   /**
@@ -228,8 +236,20 @@ export class ShowButton {
     button.addEventListener('click', () => (onTap ? onTap() : void this.show()));
   }
 
+  /** A page is shown. */
   setVisible(v: boolean): void {
-    this.button.classList.toggle('hidden', !v);
+    this.ready = v;
+    this.showOrHide();
+  }
+
+  /** A show is going on. */
+  setLive(v: boolean): void {
+    this.live = v;
+    this.showOrHide();
+  }
+
+  private showOrHide(): void {
+    this.button.classList.toggle('hidden', !(this.ready && this.live && SHOW_BUTTON_DURING_SHOW));
   }
 
   /** One job at a time; a failure is reported and remembered for the diagnostics. */

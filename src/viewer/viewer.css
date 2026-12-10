@@ -42,6 +42,17 @@ button {
   cursor: pointer;
 }
 
+/* "Download" and "New frame": pictograms (app/icons.ts) in 44 px squares. */
+button.icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+}
+
 button:disabled {
   opacity: 0.45;
   cursor: default;

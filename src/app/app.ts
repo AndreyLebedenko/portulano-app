@@ -159,7 +159,8 @@ export class App {
   private previewVersion = 0;
   /**
    * "Показать": the screenshot of the content on the screen (snapshot.ts); redraws the screen after it only to free outline caches.
-   * A tap goes to the push presentation (showControl.ts): the menu of the show, or the frame to the relay during a show.
+   * A tap (and the item "Показать" of the menu) goes to the push presentation (showControl.ts): the menu of the show, or the frame to
+   * the relay during a show. The button is in the column during a show only.
    */
   private readonly show = new ShowButton(
     $('show') as HTMLButtonElement,
@@ -175,6 +176,7 @@ export class App {
       info: $('show-info') as HTMLButtonElement,
       forget: $('forget-key') as HTMLButtonElement,
       toast: (m) => this.toast(m),
+      live: (v) => this.show.setLive(v),
       dialogClosed: () => this.keyboard.reclaim(),
     }),
     this.show,
@@ -229,6 +231,7 @@ export class App {
       paste: () => this.clipboard.paste(),
       exit: () => this.exitFocus(performance.now()),
       diagnostics: () => this.diagPanel.open(),
+      show: () => void this.showControl.tap(),
     });
 
     this.resize();
@@ -296,8 +299,9 @@ export class App {
     const floor = this.focus?.kind === 'text' ? bottom + this.zoneH() : 0;
     const right = this.toolbars.layoutColumn(this.W, this.H, ceiling, floor);
     this.bars = { top: TOP_BAR, bottom, right };
-    // The panels of style.css keep off the column, and the style panel stands above the bottom toolbar.
+    // The panels of style.css keep off the column, the toast stands above the bottom toolbar (1 or 2 rows), as does the style panel.
     document.documentElement.style.setProperty('--column-inset', `${right}px`);
+    document.documentElement.style.setProperty('--bar-inset', `${bottom}px`);
     $('stylebar').style.bottom = `${bottom}px`;
   }
 

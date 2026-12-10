@@ -242,7 +242,7 @@ const B = ink(200, 100, { tilt: false });
 const C = ink(400.125, 300.5);
 
 describe('canvas items: the commands', () => {
-  beforeEach(() => vi.stubGlobal('document', { createElement: () => ({ addEventListener() {}, textContent: '' }) }));
+  beforeEach(() => vi.stubGlobal('document', { createElement: () => ({ addEventListener() {}, setAttribute() {}, textContent: '' }) }));
   afterEach(() => vi.unstubAllGlobals());
 
   it('copy: the history is not touched; both clipboards get the strokes; nothing selected: nothing happens', async () => {
@@ -402,7 +402,7 @@ describe('canvas items: the commands', () => {
 // ---------- the place: the centre of the visible inner area at the current depth ----------
 
 describe('the place of pasted strokes', () => {
-  beforeEach(() => vi.stubGlobal('document', { createElement: () => ({ addEventListener() {}, textContent: '' }) }));
+  beforeEach(() => vi.stubGlobal('document', { createElement: () => ({ addEventListener() {}, setAttribute() {}, textContent: '' }) }));
   afterEach(() => vi.unstubAllGlobals());
 
   const SRC = [ink(10, 10), ink(60, 40)];
@@ -569,7 +569,7 @@ describe('the place of pasted strokes', () => {
 // ---------- the selection of the pasted strokes: they can be dragged ----------
 
 describe('the pasted strokes are selected and can be moved', () => {
-  beforeEach(() => vi.stubGlobal('document', { createElement: () => ({ addEventListener() {}, textContent: '' }) }));
+  beforeEach(() => vi.stubGlobal('document', { createElement: () => ({ addEventListener() {}, setAttribute() {}, textContent: '' }) }));
   afterEach(() => vi.unstubAllGlobals());
 
   it('a pen-down inside the frame of the pasted strokes drags them: one more step of the canvas history', () => {
@@ -630,7 +630,7 @@ describe('the frame of the selection stays visible', () => {
 // ---------- the "Вставить" button ----------
 
 describe('the "Вставить" button', () => {
-  beforeEach(() => vi.stubGlobal('document', { createElement: () => ({ addEventListener() {}, textContent: '' }) }));
+  beforeEach(() => vi.stubGlobal('document', { createElement: () => ({ addEventListener() {}, setAttribute() {}, textContent: '' }) }));
   afterEach(() => vi.unstubAllGlobals());
 
   it('items: with canvas items in the clipboard, in canvas focus and on the page (into the annotations), never in text focus', () => {
@@ -718,7 +718,7 @@ function key(k: string, m: Partial<Pick<KeyLike, 'metaKey' | 'ctrlKey' | 'target
 }
 
 describe('keys Cmd/Ctrl + C, X, V, D in canvas focus', () => {
-  beforeEach(() => vi.stubGlobal('document', { createElement: () => ({ addEventListener() {}, textContent: '' }) }));
+  beforeEach(() => vi.stubGlobal('document', { createElement: () => ({ addEventListener() {}, setAttribute() {}, textContent: '' }) }));
   afterEach(() => vi.unstubAllGlobals());
 
   it('they work on the selected strokes, and the browser does not do its own', () => {
@@ -804,7 +804,7 @@ describe('the clipboard goes through the kinds of canvas item', () => {
     store.length = 0;
     edits.length = 0;
     registerCanvasItemKind(fakeKind);
-    vi.stubGlobal('document', { createElement: () => ({ addEventListener() {}, textContent: '' }) });
+    vi.stubGlobal('document', { createElement: () => ({ addEventListener() {}, setAttribute() {}, textContent: '' }) });
   });
   afterEach(() => {
     unregisterCanvasItemKind('fake-image');

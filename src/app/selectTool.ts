@@ -1,5 +1,6 @@
 // "Выбор" tool outside focus (Р-6.10, М-4, М-6): selecting a block, its frame with
-// 8 size handles, the context panel (Фокус, Копировать, Вырезать, Дублировать, Удалить), moving and resizing with the
+// 8 size handles, the context panel (Фокус, Копировать, Вырезать, Дублировать, Удалить — pictograms, their names in
+// aria-label and title), moving and resizing with the
 // pen. The model is changed once, at pen up, as one history step; during the drag
 // the page is drawn with an override (pageView.ts), so the preview is not rebuilt
 // while moving and is rebuilt after a resize is released. A text block has only
@@ -16,6 +17,7 @@ import { toWorld, type Camera, type Rect, type Vec } from '../view/camera';
 import { placePanel, type Insets } from '../view/layout';
 import { WIDTH_HANDLES, handlePoints, selectTarget } from '../view/selection';
 import type { PenGesture, PenHost } from './penTools';
+import { iconButton, type IconName } from './icons';
 import { rectToScreen } from './render';
 
 /** The pen must travel this far (screen px) before a drag starts: a tap never moves a block. */
@@ -129,22 +131,17 @@ export class SelectTool {
     private readonly bar: HTMLElement,
     actions?: SelectActions,
   ) {
-    const mk = (label: string, onClick: () => void) => {
-      const b = document.createElement('button');
-      b.textContent = label;
-      b.addEventListener('click', onClick);
-      bar.appendChild(b);
-    };
-    mk('Фокус', () => {
+    const mk = (label: string, name: IconName, onClick: () => void) => void bar.appendChild(iconButton(label, name, onClick));
+    mk('Фокус', 'focus', () => {
       const o = this._selected;
       if (o) host.enterFocus(o);
     });
     if (actions) {
-      mk('Копировать', () => actions.copy());
-      mk('Вырезать', () => actions.cut());
-      mk('Дублировать', () => actions.duplicate());
+      mk('Копировать', 'copy', () => actions.copy());
+      mk('Вырезать', 'cut', () => actions.cut());
+      mk('Дублировать', 'duplicate', () => actions.duplicate());
     }
-    mk('Удалить', () => this.deleteSelected());
+    mk('Удалить', 'delete', () => this.deleteSelected());
   }
 
   get selected(): Block | null {

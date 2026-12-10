@@ -1,11 +1,12 @@
-// A fake of the DOM good enough for the tool panels (app/toolbars.ts), and the panels wired to it.
-// Buttons are looked for by their title: their face is a pictogram.
+// A fake of the DOM good enough for the tool panels (app/toolbars.ts) and the show menu (app/showUi.ts), and the
+// panels wired to it. Buttons are looked for by their title (their face is a pictogram), also inside the groups of a panel.
 
 import { vi } from 'vitest';
 import { Toolbars, initialTools, type ToolbarElements } from '../../src/app/toolbars';
 
 export interface FakeNode {
   title: string;
+  id: string;
   className: string;
   innerHTML: string;
   textContent: string;
@@ -14,7 +15,7 @@ export interface FakeNode {
   rect: { height: number; top: number; width: number; left: number };
   children: FakeNode[];
   parent: FakeNode | null;
-  classList: { add(c: string): void; toggle(c: string, f?: boolean): void; contains(c: string): boolean };
+  classList: { add(c: string): void; remove(...c: string[]): void; toggle(c: string, f?: boolean): void; contains(c: string): boolean };
   setAttribute(k: string, v: string): void;
   getAttribute(k: string): string | null;
   addEventListener(type: string, f: Listener): void;
@@ -22,6 +23,11 @@ export interface FakeNode {
   click(): void;
   /** As in the DOM, a node that already has a parent moves. */
   appendChild(c: FakeNode): FakeNode;
+  append(...c: FakeNode[]): void;
+  after(c: FakeNode): void;
+  remove(): void;
+  focus(): void;
+  removeAttribute(k: string): void;
   getBoundingClientRect(): FakeNode['rect'];
 }
 
@@ -31,10 +37,19 @@ export function fakeNode(title = ''): FakeNode {
   const cls = new Set<string>();
   const on = new Map<string, Listener>();
   const attrs = new Map<string, string>();
+  let text = '';
   const node: FakeNode = {
     title,
+    id: '',
     innerHTML: '',
-    textContent: '',
+    // as in the DOM, setting the text takes the children out
+    get textContent(): string {
+      return text;
+    },
+    set textContent(v: string) {
+      text = v;
+      for (const c of node.children.splice(0)) c.parent = null;
+    },
     disabled: false,
     style: {},
     rect: { height: 0, top: 0, width: 0, left: 0 },
@@ -49,6 +64,7 @@ export function fakeNode(title = ''): FakeNode {
     },
     classList: {
       add: (c: string) => void cls.add(c),
+      remove: (...c: string[]) => c.forEach((x) => cls.delete(x)),
       toggle: (c: string, f?: boolean) => void ((f ?? !cls.has(c)) ? cls.add(c) : cls.delete(c)),
       contains: (c: string) => cls.has(c),
     },
@@ -69,6 +85,18 @@ export function fakeNode(title = ''): FakeNode {
       node.children.push(c);
       return c;
     },
+    append: (...c: FakeNode[]) => c.forEach((x) => node.appendChild(x)),
+    after(c: FakeNode) {
+      const siblings = node.parent!.children;
+      c.parent = node.parent;
+      siblings.splice(siblings.indexOf(node) + 1, 0, c);
+    },
+    focus() {},
+    removeAttribute: (k: string) => void attrs.delete(k),
+    remove() {
+      if (node.parent) node.parent.children.splice(node.parent.children.indexOf(node), 1);
+      node.parent = null;
+    },
     getBoundingClientRect: () => node.rect,
   };
   return node;
@@ -76,11 +104,14 @@ export function fakeNode(title = ''): FakeNode {
 
 export const shown = (n: FakeNode) => !n.classList.contains('hidden');
 
-/** The button of `bar` with the title `label`. */
-export const by = (bar: FakeNode, label: string) => bar.children.find((c) => c.title === label)!;
+/** The buttons of `bar` in the order they stand, those of its groups included. */
+export const buttons = (bar: FakeNode): FakeNode[] => bar.children.flatMap((c) => (c.children.length > 0 ? buttons(c) : [c]));
 
-export const titles = (bar: FakeNode) => bar.children.map((c) => c.title);
-export const shownTitles = (bar: FakeNode) => bar.children.filter(shown).map((c) => c.title);
+/** The button of `bar` with the title `label`. */
+export const by = (bar: FakeNode, label: string) => buttons(bar).find((c) => c.title === label)!;
+
+export const titles = (bar: FakeNode) => buttons(bar).map((c) => c.title);
+export const shownTitles = (bar: FakeNode) => buttons(bar).filter(shown).map((c) => c.title);
 
 /** The panels on fake elements; `calls` lists the actions in the order of the taps, `changes` counts the changes of tools. */
 export function panelsRig() {
@@ -113,6 +144,7 @@ export function panelsRig() {
     paste: act('paste'),
     exit: act('exit'),
     diagnostics: act('diagnostics'),
+    show: act('show'),
   });
   return { ...els, bars, tools, calls, state };
 }

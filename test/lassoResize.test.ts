@@ -97,7 +97,7 @@ function rig(depth = 1) {
   return { page, a, other, A, B, C, cam, hist, log, changed, lasso, handle, drag, depth };
 }
 
-beforeEach(() => vi.stubGlobal('document', { createElement: () => ({ addEventListener() {}, textContent: '' }) }));
+beforeEach(() => vi.stubGlobal('document', { createElement: () => ({ addEventListener() {}, setAttribute() {}, textContent: '' }) }));
 afterEach(() => vi.unstubAllGlobals());
 
 /** The widths are float32, so the frame of the strokes differs from the nominal one by ~1e-8: compare to 1e-6 (the mistakes this catches are of a whole px / depth). */

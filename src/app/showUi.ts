@@ -1,12 +1,13 @@
-// The screen side of the push presentation (step 9.3): the show button with its state, its menu (link, QR
-// code, end), the dialog for the owner key and the full-screen QR code for the viewers in the room. All
+// The screen side of the push presentation (step 9.3): the show button with its state, its menu (pictograms:
+// start, share the frame; link, QR code, end), the dialog for the owner key and the full-screen QR code for the viewers in the room. All
 // decisions are in showControl.ts; this module only draws what it says and passes the taps back.
 // Needs a browser; checked on a real device (README, К-19).
 
 import { browserQueueEnv } from './frameQueue';
+import { iconButton, type IconName } from './icons';
 import { drawQr, encodeQr } from './qr';
 import { createRelayClient } from './relayClient';
-import { ShowControl, statusText, type MenuModel, type ShowPlatform, type ShowUi as ShowUiPort, type ShowView } from './showControl';
+import { ShowControl, statusText, type MenuAction, type MenuModel, type ShowPlatform, type ShowUi as ShowUiPort, type ShowView } from './showControl';
 import { ShowStore } from './showStore';
 import type { ShowButton } from './snapshot';
 import { PageStore } from './storage';
@@ -18,12 +19,24 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text 
   return e;
 }
 
+/** The pictograms of the menu; "Поделиться кадром" and "Поделиться ссылкой" are never shown together. */
+const ACTION_ICONS: Record<MenuAction, IconName> = {
+  start: 'startShow',
+  shareFrame: 'share',
+  copyLink: 'link',
+  shareLink: 'share',
+  qr: 'qr',
+  end: 'endShow',
+};
+
 export interface ShowUiParts {
   /** The button at the top left with the state of the show (hidden without a show). */
   info: HTMLButtonElement;
   /** "Забыть ключ" in the diagnostics panel. */
   forget: HTMLButtonElement;
   toast(message: string): void;
+  /** A show started or is over (also called on every other change of its state). */
+  live(live: boolean): void;
   /** The key dialog closed: the app may take the keyboard focus back. */
   dialogClosed(): void;
 }
@@ -47,6 +60,7 @@ export class ShowUi implements ShowUiPort {
   }
 
   render(view: ShowView): void {
+    this.p.live(view.live);
     this.p.info.classList.toggle('hidden', !view.live);
     this.p.info.classList.toggle('warn', view.waiting);
     this.p.info.textContent = view.live ? `Показ: ${statusText(view)}` : '';
@@ -80,14 +94,15 @@ export class ShowUi implements ShowUiPort {
       const p = el('div', line.startsWith('http') ? 'show-link' : 'show-state', line);
       menu.append(p);
     }
+    const actions = el('div', 'show-actions');
     for (const item of model.items) {
-      const b = el('button', '', item.label);
-      b.addEventListener('click', () => {
+      const pick = () => {
         this.closeMenu();
         void this.control?.act(item.action);
-      });
-      menu.append(b);
+      };
+      actions.append(iconButton(item.label, ACTION_ICONS[item.action], pick, item.action === 'end' ? 'end' : ''));
     }
+    menu.append(actions);
   }
 
   private closeMenu(): void {
@@ -121,9 +136,9 @@ export class ShowUi implements ShowUiPort {
       input.spellcheck = false;
       input.setAttribute('aria-label', 'Ключ владельца реле');
       const row = el('div', 'key-row');
-      const ok = el('button', 'primary', 'Начать показ');
+      const ok = iconButton('Начать показ', 'startShow', () => {}, 'primary'); // a tap submits the form
       ok.type = 'submit';
-      const cancel = el('button', '', 'Отмена');
+      const cancel = iconButton('Отмена', 'close', () => close(null));
       cancel.type = 'button';
       row.append(ok, cancel);
       box.append(input, row);
@@ -138,7 +153,6 @@ export class ShowUi implements ShowUiPort {
         e.preventDefault();
         close(input.value.trim() || null);
       });
-      cancel.addEventListener('click', () => close(null));
       backdrop.addEventListener('pointerdown', () => close(null));
       document.body.append(backdrop, box);
       input.focus();

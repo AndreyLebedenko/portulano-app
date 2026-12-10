@@ -548,12 +548,27 @@ describe('the button "Показать"', () => {
     expect(m.b.raw.disabled).toBe(false);
   });
 
-  it('visible once a page is shown', () => {
+  it('visible only with a page shown and a show going on', () => {
     const m = make({ download: vi.fn() });
+    const visible = (ready: boolean, live: boolean) => {
+      m.button.setVisible(ready);
+      m.button.setLive(live);
+      return !m.b.classes.has('hidden');
+    };
+    expect([visible(false, false), visible(true, false), visible(false, true), visible(true, true), visible(true, false)]).toEqual([false, false, false, true, false]);
+    // a change of the page keeps what is known about the show
+    m.button.setLive(true);
     m.button.setVisible(true);
     expect(m.b.classes.has('hidden')).toBe(false);
-    m.button.setVisible(false);
-    expect(m.b.classes.has('hidden')).toBe(true);
+  });
+
+  it('while "Поделиться кадром" is running, a frame asked for the relay is not taken and nothing is reported', async () => {
+    const share = vi.fn(async () => {});
+    const m = make({ share, canShare: () => true, download: vi.fn() });
+    const first = m.button.show();
+    expect(await m.button.capture()).toBeNull();
+    await first;
+    expect([m.e.sizes.length, m.messages, m.b.raw.disabled]).toEqual([1, ['Кадр отдан'], false]);
   });
 });
 

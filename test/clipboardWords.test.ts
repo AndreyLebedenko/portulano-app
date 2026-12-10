@@ -330,7 +330,7 @@ const GAP = [115, 229, 343];
 /** The handwritten words of the block as the (strokes' first point y) tags, to tell them apart. */
 const tags = (t: TextObject): (number | string)[] => t.items.map((it) => (it.type === 'ink' ? -it.strokes[0]!.points[0]!.y : it.text));
 
-beforeEach(() => vi.stubGlobal('document', { createElement: () => ({ addEventListener() {}, textContent: '' }) }));
+beforeEach(() => vi.stubGlobal('document', { createElement: () => ({ addEventListener() {}, setAttribute() {}, textContent: '' }) }));
 afterEach(() => vi.unstubAllGlobals());
 
 describe('copy', () => {

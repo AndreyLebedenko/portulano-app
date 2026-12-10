@@ -381,7 +381,7 @@ function rig(view: Rect = { x: 0, y: 0, w: 2000, h: 1200 }) {
 }
 
 describe('commands of the clipboard', () => {
-  beforeEach(() => vi.stubGlobal('document', { createElement: () => ({ addEventListener() {}, textContent: '' }) }));
+  beforeEach(() => vi.stubGlobal('document', { createElement: () => ({ addEventListener() {}, setAttribute() {}, textContent: '' }) }));
   afterEach(() => vi.unstubAllGlobals());
 
   it('copy: nothing is recorded in the history; both clipboards get the block; nothing selected: nothing happens', async () => {
@@ -551,7 +551,7 @@ describe('commands of the clipboard', () => {
 });
 
 describe('the "Вставить" button', () => {
-  beforeEach(() => vi.stubGlobal('document', { createElement: () => ({ addEventListener() {}, textContent: '' }) }));
+  beforeEach(() => vi.stubGlobal('document', { createElement: () => ({ addEventListener() {}, setAttribute() {}, textContent: '' }) }));
   afterEach(() => vi.unstubAllGlobals());
 
   it('is shown only with a block in the clipboard and outside focus', () => {
@@ -608,7 +608,7 @@ describe('the PNG in the system clipboard', () => {
   });
 
   it('the controller works without the system clipboard: the application clipboard still holds the block', () => {
-    vi.stubGlobal('document', { createElement: () => ({ addEventListener() {}, textContent: '' }) });
+    vi.stubGlobal('document', { createElement: () => ({ addEventListener() {}, setAttribute() {}, textContent: '' }) });
     try {
       const r = rig();
       r.tool.select(r.a);
@@ -691,7 +691,7 @@ function key(k: string, m: Partial<Pick<KeyLike, 'metaKey' | 'ctrlKey' | 'altKey
 }
 
 describe('keys Cmd/Ctrl + C, X, V, D', () => {
-  beforeEach(() => vi.stubGlobal('document', { createElement: () => ({ addEventListener() {}, textContent: '' }) }));
+  beforeEach(() => vi.stubGlobal('document', { createElement: () => ({ addEventListener() {}, setAttribute() {}, textContent: '' }) }));
   afterEach(() => vi.unstubAllGlobals());
 
   it('which key is which command: exactly Cmd or Ctrl, no Alt or Shift, any case', () => {

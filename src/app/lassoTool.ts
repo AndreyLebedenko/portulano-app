@@ -2,7 +2,8 @@
 // layer only, never the content of blocks): the pen draws a closed outline (dashed
 // while drawing); strokes with more than half of their points inside are selected,
 // highlighted, framed by a dashed rectangle with the buttons "Копировать", "Вырезать",
-// "Дублировать" (the clipboard, step 10.2), on the page "В новый canvas", and "Удалить". A pen-down inside the
+// "Дублировать" (the clipboard, step 10.2), on the page "В новый canvas", and "Удалить" (pictograms, their names in
+// aria-label and title). A pen-down inside the
 // rectangle moves the selection (one history step per drag), on one of its four corner
 // handles resizes it (step 1.3: free scaling about the opposite corner, one history step
 // per drag), outside it starts a new lasso. Entering or leaving focus or changing the tool clears the
@@ -34,6 +35,7 @@ import type { CanvasObject } from '../model/canvasObject';
 import { annotationsToCanvas, strokesEdit } from '../model/edits';
 import { toScreen, toWorld, type Camera, type Rect } from '../view/camera';
 import type { Insets } from '../view/layout';
+import { iconButton, type IconName } from './icons';
 import { LASSO_PAD_PX, MIN_FRAME_PX, frameTarget, lassoFrame, lassoHandles } from '../view/lassoFrame';
 import type { PenGesture, PenHost } from './penTools';
 import { strokeBounds, visibleLocal } from './render';
@@ -237,20 +239,18 @@ export class LassoTool {
     actions?: LassoActions,
     private readonly work?: () => Rect,
   ) {
-    const mk = (label: string, onClick: () => void) => {
-      const b = document.createElement('button');
-      b.textContent = label;
-      b.addEventListener('click', onClick);
+    const mk = (label: string, name: IconName, onClick: () => void) => {
+      const b = iconButton(label, name, onClick);
       bar.appendChild(b);
       return b;
     };
     if (actions) {
-      mk('Копировать', () => actions.copy());
-      mk('Вырезать', () => actions.cut());
-      mk('Дублировать', () => actions.duplicate());
-      if (actions.toCanvas) this.toCanvasButton = mk('В новый canvas', () => actions.toCanvas?.());
+      mk('Копировать', 'copy', () => actions.copy());
+      mk('Вырезать', 'cut', () => actions.cut());
+      mk('Дублировать', 'duplicate', () => actions.duplicate());
+      if (actions.toCanvas) this.toCanvasButton = mk('В новый canvas', 'toCanvas', () => actions.toCanvas?.());
     }
-    mk('Удалить', () => this.deleteSelected());
+    mk('Удалить', 'delete', () => this.deleteSelected());
   }
 
   get active(): boolean {

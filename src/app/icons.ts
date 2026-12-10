@@ -1,5 +1,6 @@
-// The pictograms of the panels (step 11, Р-5.6): inline SVG drawn in outline with one line width, coloured by
+// The pictograms of the panels (step 11, Р-5.6) and of the other buttons (the viewer page, view.html, too): inline SVG drawn in outline with one line width, coloured by
 // `currentColor` (so a disabled or a selected button shows it). No files, no network: the app works offline.
+// Also the button that carries one: its name is in aria-label and title only.
 
 const PATHS = {
   menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
@@ -22,11 +23,32 @@ const PATHS = {
   cut: '<circle cx="6" cy="6.5" r="2.8"/><circle cx="6" cy="17.5" r="2.8"/><path d="M8.3 8.1L20 17.5M8.3 15.9L20 6.5"/>',
   duplicate:
     '<rect x="9" y="9" width="11.5" height="11.5" rx="2"/><path d="M15 6V5a1.5 1.5 0 00-1.5-1.5H5A1.5 1.5 0 003.5 5v8.5A1.5 1.5 0 005 15h1M14.75 12v5.5M12 14.75h5.5"/>',
-  deleteWord: '<path d="M20 5.5H8L2.5 12 8 18.5h12a1.5 1.5 0 001.5-1.5V7A1.5 1.5 0 0020 5.5zM11 9l6 6M17 9l-6 6"/>',
+  delete: '<path d="M20 5.5H8L2.5 12 8 18.5h12a1.5 1.5 0 001.5-1.5V7A1.5 1.5 0 0020 5.5zM11 9l6 6M17 9l-6 6"/>',
+  toCanvas: '<path d="M10 5h9a2 2 0 012 2v10a2 2 0 01-2 2h-9a2 2 0 01-2-2v-2M8 9V7a2 2 0 012-2M3 12h11M11 9l3 3-3 3"/>',
+  startShow: '<circle cx="12" cy="12" r="2"/><path d="M8 8a5.7 5.7 0 000 8M16 8a5.7 5.7 0 010 8M5 5a10 10 0 000 14M19 5a10 10 0 010 14"/>',
+  share: '<path d="M12 15V3.5M8 7l4-4 4 4M7 11H5.5v9.5h13V11H17"/>',
+  link: '<path d="M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1M14 10a4 4 0 00-5.7 0l-3 3A4 4 0 0011 18.7l1-1"/>',
+  qr: '<rect x="3.5" y="3.5" width="7" height="7"/><rect x="13.5" y="3.5" width="7" height="7"/><rect x="3.5" y="13.5" width="7" height="7"/><path d="M13.5 13.5h3v3h-3zM20.5 13.5v3M13.5 20.5h3M20.5 20.5h.01"/>',
+  endShow: '<circle cx="12" cy="12" r="9"/><rect x="9" y="9" width="6" height="6" rx="1" fill="currentColor"/>',
+  focus: '<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/>',
+  close: '<path d="M6 6l12 12M18 6L6 18"/>',
+  download: '<path d="M12 4v11M8 11l4 4 4-4M4.5 20h15"/>',
+  newFrame: '<path d="M6 5l7 7-7 7M18 5v14"/>',
 } as const;
 
 export type IconName = keyof typeof PATHS;
 
 export function icon(name: IconName): string {
   return `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${PATHS[name]}</svg>`;
+}
+
+/** A button with a pictogram (none: the caller draws its face); `label` is its aria-label and title. */
+export function iconButton(label: string, name: IconName | null, onClick: () => void, cls = ''): HTMLButtonElement {
+  const el = document.createElement('button');
+  el.className = cls ? `icon ${cls}` : 'icon';
+  if (name) el.innerHTML = icon(name);
+  el.title = label;
+  el.setAttribute('aria-label', label);
+  el.addEventListener('click', onClick);
+  return el;
 }
