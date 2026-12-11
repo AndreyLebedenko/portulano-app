@@ -10,8 +10,8 @@
 // repository is never written to: in it only `git rev-parse` / `git diff --quiet`
 // run (build version, read-only).
 //
-// README.md of the site is the project's one without the parts for developers (the source repository is
-// closed): everything between <!-- private:start --> and <!-- private:end -->. The images it shows from
+// README.md of the site is the project's one without the parts for developers (they link to files of
+// the source repository): everything between <!-- private:start --> and <!-- private:end -->. The images it shows from
 // docs/images/ are copied to the same paths; nothing else of the source repository is.
 //
 // Safety (after deploy e4a9163 published a new JS with the previous index.html):
@@ -112,7 +112,7 @@ function localLinks(markdown) {
 }
 
 /**
- * The images the README shows from docs/images/: the only files of the (closed) source repository that go to
+ * The images the README shows from docs/images/: the only files of the source repository that go to
  * the site. A path that is not a plain image name there (no "..", no dot-files), a missing file, or one that is
  * not the very file named (a symbolic link, another letter case) is an error.
  */

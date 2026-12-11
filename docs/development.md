@@ -23,7 +23,7 @@ Over plain HTTP no Service Worker is registered, so there is no offline start; t
 
 `scripts/deploy.mjs` type-checks and builds into a temporary directory, clones the public site repository (`AndreyLebedenko/portulano-site`), replaces its files and pushes to `main`. Override the target with `DEPLOY_REPO` or `--repo=<url>`.
 
-The site repository also gets a `README.md`: the project's one without everything between `<!-- private:start -->` and `<!-- private:end -->` (this repository is closed). The images it shows from `docs/images/` are copied to the same paths there. The deploy stops on a mark without its pair, on a missing image or a path that is not an image of `docs/images/`, or on a relative link to a file that is not published.
+The site repository also gets a `README.md`: the project's one without everything between `<!-- private:start -->` and `<!-- private:end -->` (the parts for developers, whose links lead to files of this repository). The images it shows from `docs/images/` are copied to the same paths there. The deploy stops on a mark without its pair, on a missing image or a path that is not an image of `docs/images/`, or on a relative link to a file that is not published.
 
 Before pushing, it checks that every file referenced by `index.html`, `view.html` and the Service Worker precache is present, and that the commit matches the build byte for byte. Any mismatch stops the push.
 

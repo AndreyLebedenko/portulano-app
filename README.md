@@ -101,3 +101,7 @@ npm run build
 
 Running on a tablet, publishing, the relay and the code layout: [docs/development.md](docs/development.md). Design decisions: [technical specification](<.design/Whiteboard — техническая спецификация.md>) (in Russian).
 <!-- private:end -->
+
+## License
+
+MIT. Source code: [github.com/AndreyLebedenko/portulano-app](https://github.com/AndreyLebedenko/portulano-app).
